@@ -28,3 +28,8 @@
 - engine/ + Studio TypeScript каркас, API v1 health/sources/classes
 
 ## 0.1.0 — исходный прототип
+
+## 0.4.0 — UI redesign (shadcn)
+
+- Studio: shadcn/Radix, токены, Inter, Settings со Slider/Switch
+- Python только Vision Engine

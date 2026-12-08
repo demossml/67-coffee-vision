@@ -1,218 +1,249 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
-import type { RuntimeSettings } from "@/lib/api";
-import { Button, Card, ErrorBox, Metric, PageHeader } from "@/components/ui";
+import { toast } from "sonner";
+import { api, type RuntimeSettings } from "@/lib/api";
+import { PageHeader, ErrorBox, Metric } from "@/components/ui";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
 
-type VideoForm = {
-  analysis_fps: string;
-  stream_jpeg_quality: string;
-  process_width: string;
-  process_height: string;
-  stream_max_fps: string;
+type Form = {
+  analysis_fps: number;
+  stream_jpeg_quality: number;
+  process_width: number;
+  process_height: number;
+  stream_max_fps: number;
+  pose_overlay: boolean;
+  show_points: boolean;
 };
 
-function formFrom(data: RuntimeSettings): VideoForm {
+function fromSettings(s: RuntimeSettings): Form {
   return {
-    analysis_fps: String(data.analysis_fps),
-    stream_jpeg_quality: String(data.stream_jpeg_quality),
-    process_width: String(data.process_width),
-    process_height: String(data.process_height),
-    stream_max_fps: String(data.stream_max_fps),
+    analysis_fps: s.analysis_fps,
+    stream_jpeg_quality: s.stream_jpeg_quality,
+    process_width: s.process_width,
+    process_height: s.process_height,
+    stream_max_fps: s.stream_max_fps,
+    pose_overlay: s.pose_overlay ?? true,
+    show_points: s.show_points ?? true,
   };
 }
 
-function NumberField({
+function SliderRow({
   label,
   hint,
   value,
   min,
   max,
-  step,
+  step = 1,
+  unit,
   onChange,
 }: {
   label: string;
   hint?: string;
-  value: string;
-  min?: number;
-  max?: number;
+  value: number;
+  min: number;
+  max: number;
   step?: number;
-  onChange: (value: string) => void;
+  unit?: string;
+  onChange: (v: number) => void;
 }) {
   return (
-    <label className="flex flex-col gap-1 text-sm">
-      <span className="text-ink-muted">{label}</span>
-      <input
-        type="number"
-        inputMode="decimal"
-        className="rounded-md border border-black/10 bg-white px-3 py-2 text-ink tabular-nums focus:border-brand focus:outline-none"
-        value={value}
+    <div className="space-y-3">
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <Label className="text-foreground">{label}</Label>
+          {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
+        </div>
+        <div className="flex items-center gap-2">
+          <Input
+            className="h-9 w-20 text-right"
+            type="number"
+            value={value}
+            min={min}
+            max={max}
+            step={step}
+            onChange={(e) => onChange(Number(e.target.value))}
+          />
+          {unit && <span className="w-8 text-xs text-muted-foreground">{unit}</span>}
+        </div>
+      </div>
+      <Slider
+        value={[value]}
         min={min}
         max={max}
         step={step}
-        onChange={(e) => onChange(e.target.value)}
+        onValueChange={(v) => onChange(v[0] ?? min)}
       />
-      {hint && <span className="text-xs text-ink-muted">{hint}</span>}
-    </label>
+    </div>
   );
 }
 
 export default function SettingsPage() {
   const qc = useQueryClient();
-  const system = useQuery({ queryKey: ["system"], queryFn: api.system, refetchInterval: 2000 });
-  const health = useQuery({ queryKey: ["health"], queryFn: api.health });
+  const system = useQuery({ queryKey: ["system"], queryFn: api.system, refetchInterval: 3000 });
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: api.settings });
-  const [form, setForm] = useState<VideoForm | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
 
   useEffect(() => {
-    if (settingsQuery.data && form === null) {
-      setForm(formFrom(settingsQuery.data));
-    }
-  }, [settingsQuery.data, form]);
+    if (settingsQuery.data) setForm(fromSettings(settingsQuery.data));
+  }, [settingsQuery.data]);
 
   const save = useMutation({
-    mutationFn: (body: VideoForm) =>
-      api.patchSettings({
-        analysis_fps: Number(body.analysis_fps),
-        stream_jpeg_quality: Number(body.stream_jpeg_quality),
-        process_width: Number(body.process_width),
-        process_height: Number(body.process_height),
-        stream_max_fps: Number(body.stream_max_fps),
-      }),
-    onSuccess: (data) => {
-      setForm(formFrom(data));
+    mutationFn: () => {
+      if (!form) throw new Error("Нет формы");
+      return api.patchSettings({
+        analysis_fps: form.analysis_fps,
+        stream_jpeg_quality: form.stream_jpeg_quality,
+        process_width: form.process_width,
+        process_height: form.process_height,
+        stream_max_fps: form.stream_max_fps,
+        pose_overlay: form.pose_overlay,
+        show_points: form.show_points,
+      });
+    },
+    onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["settings"] });
       qc.invalidateQueries({ queryKey: ["system"] });
+      toast.success("Настройки применены");
     },
+    onError: (e: Error) => toast.error(e.message),
   });
 
   const limits = settingsQuery.data?.limits;
-  const update = (patch: Partial<VideoForm>) =>
-    setForm((prev) => (prev ? { ...prev, ...patch } : prev));
-
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (form) save.mutate(form);
-  };
+  const fpsMin = limits?.analysis_fps?.[0] ?? 1;
+  const fpsMax = limits?.analysis_fps?.[1] ?? 15;
+  const qMin = limits?.stream_jpeg_quality?.[0] ?? 40;
+  const qMax = limits?.stream_jpeg_quality?.[1] ?? 95;
+  const wMin = limits?.process_width?.[0] ?? 320;
+  const wMax = limits?.process_width?.[1] ?? 1280;
+  const hMin = limits?.process_height?.[0] ?? 180;
+  const hMax = limits?.process_height?.[1] ?? 720;
+  const smMin = limits?.stream_max_fps?.[0] ?? 1;
+  const smMax = limits?.stream_max_fps?.[1] ?? 30;
 
   return (
-    <div>
-      <PageHeader title="Settings" subtitle="Локальная конфигурация Engine" />
-      {system.isError && <ErrorBox message={(system.error as Error).message} />}
+    <div className="mx-auto max-w-3xl">
+      <PageHeader
+        title="Настройки"
+        subtitle="Как System Settings: ползунки для стрима и анализа. UI — TypeScript, инференс — Python Engine."
+        actions={
+          <Button disabled={!form || save.isPending} onClick={() => save.mutate()}>
+            {save.isPending ? "Сохранение…" : "Применить"}
+          </Button>
+        }
+      />
+
       {settingsQuery.isError && (
-        <ErrorBox message={(settingsQuery.error as Error).message} />
+        <div className="mb-4">
+          <ErrorBox message={(settingsQuery.error as Error).message} />
+        </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Card title="Видео и анализ" className="md:col-span-2">
-          {form ? (
-            <form onSubmit={submit} noValidate className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <NumberField
+      <div className="space-y-4">
+        <Card>
+          <CardHeader>
+            <CardTitle>Видео и анализ</CardTitle>
+            <CardDescription>
+              Выше FPS и разрешение — плавнее Live, выше нагрузка CPU. Меняется без правки .env.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-8">
+            {form ? (
+              <>
+                <SliderRow
                   label="FPS анализа поз"
-                  hint={limits ? `допустимо ${limits.analysis_fps[0]}–${limits.analysis_fps[1]}` : undefined}
+                  hint="Сколько кадров в секунду прогоняется через MediaPipe"
                   value={form.analysis_fps}
-                  min={limits?.analysis_fps[0]}
-                  max={limits?.analysis_fps[1]}
+                  min={fpsMin}
+                  max={fpsMax}
                   step={0.5}
-                  onChange={(v) => update({ analysis_fps: v })}
+                  unit="fps"
+                  onChange={(analysis_fps) => setForm({ ...form, analysis_fps })}
                 />
-                <NumberField
-                  label="Качество JPEG"
-                  hint={
-                    limits
-                      ? `допустимо ${limits.stream_jpeg_quality[0]}–${limits.stream_jpeg_quality[1]}`
-                      : undefined
-                  }
-                  value={form.stream_jpeg_quality}
-                  min={limits?.stream_jpeg_quality[0]}
-                  max={limits?.stream_jpeg_quality[1]}
-                  step={1}
-                  onChange={(v) => update({ stream_jpeg_quality: v })}
-                />
-                <NumberField
-                  label="Целевой FPS стрима"
-                  hint={
-                    limits
-                      ? `допустимо ${limits.stream_max_fps[0]}–${limits.stream_max_fps[1]}`
-                      : undefined
-                  }
+                <SliderRow
+                  label="Макс. FPS MJPEG-стрима"
+                  hint="Как часто отдавать JPEG в браузер"
                   value={form.stream_max_fps}
-                  min={limits?.stream_max_fps[0]}
-                  max={limits?.stream_max_fps[1]}
+                  min={smMin}
+                  max={smMax}
                   step={1}
-                  onChange={(v) => update({ stream_max_fps: v })}
+                  unit="fps"
+                  onChange={(stream_max_fps) => setForm({ ...form, stream_max_fps })}
                 />
-                <NumberField
+                <SliderRow
+                  label="Качество JPEG"
+                  hint="Сжатие кадров стрима"
+                  value={form.stream_jpeg_quality}
+                  min={qMin}
+                  max={qMax}
+                  step={1}
+                  unit="%"
+                  onChange={(stream_jpeg_quality) => setForm({ ...form, stream_jpeg_quality })}
+                />
+                <SliderRow
                   label="Ширина обработки"
-                  hint={
-                    limits
-                      ? `допустимо ${limits.process_width[0]}–${limits.process_width[1]}`
-                      : undefined
-                  }
                   value={form.process_width}
-                  min={limits?.process_width[0]}
-                  max={limits?.process_width[1]}
-                  step={1}
-                  onChange={(v) => update({ process_width: v })}
+                  min={wMin}
+                  max={wMax}
+                  step={16}
+                  unit="px"
+                  onChange={(process_width) => setForm({ ...form, process_width })}
                 />
-                <NumberField
+                <SliderRow
                   label="Высота обработки"
-                  hint={
-                    limits
-                      ? `допустимо ${limits.process_height[0]}–${limits.process_height[1]}`
-                      : undefined
-                  }
                   value={form.process_height}
-                  min={limits?.process_height[0]}
-                  max={limits?.process_height[1]}
-                  step={1}
-                  onChange={(v) => update({ process_height: v })}
+                  min={hMin}
+                  max={hMax}
+                  step={8}
+                  unit="px"
+                  onChange={(process_height) => setForm({ ...form, process_height })}
                 />
-              </div>
-
-              <p className="text-xs text-ink-muted leading-relaxed">
-                Высокие FPS и разрешение повышают нагрузку на CPU. Изменения применяются
-                без перезапуска Engine: поток камеры переподключать не нужно. Соотношение
-                сторон кадра — от 4:3 до 21:9 (например, 640×360 или 960×540).
-              </p>
-
-              {save.isError && <ErrorBox message={(save.error as Error).message} />}
-
-              <div className="flex flex-wrap items-center gap-3">
-                <Button type="submit" variant="primary" disabled={save.isPending}>
-                  {save.isPending ? "Сохранение…" : "Сохранить и применить"}
-                </Button>
-                {save.isSuccess && !save.isPending && (
-                  <span className="text-sm text-emerald-700">Применено</span>
-                )}
-                {system.data && (
-                  <span className="text-xs text-ink-muted tabular-nums">
-                    Сейчас: анализ {system.data.proc_fps} кадр/с, инференс{" "}
-                    {system.data.inference_ms} мс, источник {system.data.src_fps} FPS
-                  </span>
-                )}
-              </div>
-            </form>
-          ) : (
-            <p className="text-sm text-ink-muted">Загрузка настроек…</p>
-          )}
+                <Separator />
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <Label>Скелет (overlay)</Label>
+                    <p className="text-xs text-muted-foreground">Рисовать позу на кадре</p>
+                  </div>
+                  <Switch
+                    checked={form.pose_overlay}
+                    onCheckedChange={(pose_overlay) => setForm({ ...form, pose_overlay })}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <Label>Ключевые точки</Label>
+                    <p className="text-xs text-muted-foreground">Точки суставов поверх скелета</p>
+                  </div>
+                  <Switch
+                    checked={form.show_points}
+                    onCheckedChange={(show_points) => setForm({ ...form, show_points })}
+                  />
+                </div>
+              </>
+            ) : (
+              <p className="text-sm text-muted-foreground">Загрузка настроек…</p>
+            )}
+          </CardContent>
         </Card>
 
-        <Card title="Сервер">
-          <Metric label="Продукт" value={health.data?.product || "—"} />
-          <Metric label="Версия API" value={health.data?.version || "—"} />
-          <Metric label="Host" value={system.data?.host ?? "—"} />
-          <Metric label="Port" value={system.data?.port ?? "—"} />
-          <p className="text-xs text-ink-muted mt-3">
-            LAN Mode и токен-авторизация закладываются на Этапе 2–3. По умолчанию только 127.0.0.1.
-          </p>
-        </Card>
-        <Card title="Приватность">
-          <p className="text-sm text-ink leading-relaxed">
-            Видео не отправляется во внешние сервисы. person_id всегда null до появления трекера.
-            Постоянная запись 24/7 не ведётся — только явные клипы и загруженные файлы (см. PROJECT_BLUEPRINT §C2).
-          </p>
+        <Card>
+          <CardHeader>
+            <CardTitle>Система</CardTitle>
+            <CardDescription>Локальный режим. Python только для камер и моделей.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Metric label="Host" value={system.data?.host ?? "—"} />
+            <Metric label="Port" value={system.data?.port ?? "—"} />
+            <Metric label="Камера" value={system.data?.camera_status ?? "—"} />
+            <Metric label="Модель" value={system.data?.model_status ?? "—"} />
+            <Metric label="Proc FPS" value={system.data?.proc_fps ?? "—"} />
+            <Metric label="Инференс, мс" value={system.data?.inference_ms ?? "—"} />
+          </CardContent>
         </Card>
       </div>
     </div>

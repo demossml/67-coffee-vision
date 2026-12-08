@@ -1,23 +1,55 @@
+import type { ReactNode, ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/cn";
-import type { ReactNode } from "react";
+import { Button as ShadButton, type ButtonProps as ShadButtonProps } from "@/components/ui/button";
+import { Badge as ShadBadge } from "@/components/ui/badge";
+import {
+  Card as ShadCard,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 
-export function PageHeader({
-  title,
-  subtitle,
-  actions,
-}: {
-  title: string;
-  subtitle?: string;
-  actions?: ReactNode;
+type LegacyVariant = "primary" | "secondary" | "danger" | "ghost" | "default" | "outline" | "destructive";
+
+export function Button({
+  variant = "primary",
+  className,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: LegacyVariant;
+  size?: ShadButtonProps["size"];
 }) {
+  const map: Record<string, ShadButtonProps["variant"]> = {
+    primary: "default",
+    default: "default",
+    secondary: "secondary",
+    outline: "outline",
+    ghost: "ghost",
+    danger: "destructive",
+    destructive: "destructive",
+  };
+  return <ShadButton variant={map[variant] || "default"} className={className} {...props} />;
+}
+
+export function Badge({
+  children,
+  tone = "neutral",
+  className,
+}: {
+  children: ReactNode;
+  tone?: "ok" | "warn" | "err" | "neutral";
+  className?: string;
+}) {
+  const map = {
+    ok: "success" as const,
+    warn: "warn" as const,
+    err: "danger" as const,
+    neutral: "secondary" as const,
+  };
   return (
-    <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-5">
-      <div>
-        <h1 className="text-xl md:text-2xl font-semibold text-ink tracking-tight">{title}</h1>
-        {subtitle && <p className="text-sm text-ink-muted mt-1">{subtitle}</p>}
-      </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
-    </div>
+    <ShadBadge variant={map[tone]} className={className}>
+      {children}
+    </ShadBadge>
   );
 }
 
@@ -31,87 +63,60 @@ export function Card({
   title?: string;
 }) {
   return (
-    <section className={cn("bg-white rounded-xl border border-black/5 shadow-sm", className)}>
+    <ShadCard className={className}>
       {title && (
-        <header className="px-4 py-3 border-b border-black/5 text-xs font-semibold uppercase tracking-wider text-brand-dark">
-          {title}
-        </header>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+            {title}
+          </CardTitle>
+        </CardHeader>
       )}
-      <div className="p-4">{children}</div>
-    </section>
+      <CardContent className={cn(title ? "pt-1" : "p-5")}>{children}</CardContent>
+    </ShadCard>
   );
 }
 
-export function Button({
-  children,
-  variant = "primary",
-  className,
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "danger" | "ghost";
-}) {
-  const styles = {
-    primary: "bg-brand text-white hover:bg-brand-dark border-transparent",
-    secondary: "bg-white text-brand border-brand hover:bg-brand-light",
-    danger: "bg-white text-red-700 border-red-300 hover:bg-red-50",
-    ghost: "bg-transparent text-ink-muted border-transparent hover:bg-surface-muted",
-  }[variant];
-  return (
-    <button
-      type="button"
-      className={cn(
-        "inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-md border transition-colors disabled:opacity-50",
-        styles,
-        className
-      )}
-      {...props}
-    >
-      {children}
-    </button>
-  );
-}
-
-export function Badge({
-  children,
-  tone = "neutral",
+export function PageHeader({
+  title,
+  subtitle,
+  actions,
 }: {
-  children: ReactNode;
-  tone?: "ok" | "warn" | "err" | "neutral";
+  title: string;
+  subtitle?: string;
+  actions?: ReactNode;
 }) {
-  const c = {
-    ok: "bg-emerald-50 text-emerald-800",
-    warn: "bg-amber-50 text-amber-800",
-    err: "bg-red-50 text-red-800",
-    neutral: "bg-surface-muted text-ink-muted",
-  }[tone];
   return (
-    <span className={cn("inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold", c)}>
-      {children}
-    </span>
+    <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+    </div>
   );
 }
 
 export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   return (
-    <div className="text-center py-12 px-4">
-      <div className="text-sm font-medium text-ink">{title}</div>
-      {hint && <p className="text-sm text-ink-muted mt-2 max-w-md mx-auto">{hint}</p>}
+    <div className="px-4 py-14 text-center">
+      <div className="text-sm font-medium">{title}</div>
+      {hint && <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">{hint}</p>}
     </div>
   );
 }
 
 export function Metric({ label, value }: { label: string; value: string | number }) {
   return (
-    <div className="flex justify-between items-baseline py-2 border-b border-black/5 last:border-0">
-      <span className="text-sm text-ink-muted">{label}</span>
-      <span className="text-sm font-semibold tabular-nums text-ink">{value}</span>
+    <div className="flex items-baseline justify-between border-b border-border/70 py-2.5 last:border-0">
+      <span className="text-sm text-muted-foreground">{label}</span>
+      <span className="font-mono text-sm font-semibold tabular-nums">{value}</span>
     </div>
   );
 }
 
 export function ErrorBox({ message }: { message: string }) {
   return (
-    <div className="rounded-md border border-red-200 bg-red-50 text-red-800 text-sm px-3 py-2">
+    <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
       {message}
     </div>
   );

@@ -2,16 +2,41 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  color-scheme: light;
+@layer base {
+  :root {
+    /* 6.7 COFFEE × Apple-like surfaces */
+    --background: 40 20% 96%;
+    --foreground: 40 6% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 40 6% 10%;
+    --primary: 222 100% 33%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 40 14% 93%;
+    --secondary-foreground: 40 6% 16%;
+    --muted: 40 12% 92%;
+    --muted-foreground: 35 8% 42%;
+    --accent: 222 100% 95%;
+    --accent-foreground: 222 80% 28%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 40 10% 88%;
+    --input: 40 10% 88%;
+    --ring: 222 100% 33%;
+    --radius: 0.75rem;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    margin: 0;
+    min-height: 100vh;
+  }
 }
 
-body {
-  margin: 0;
-  min-height: 100vh;
-}
-
-/* тонкий скроллбар */
+/* subtle scrollbar */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: #c8c2b8; border-radius: 4px; }
+::-webkit-scrollbar-thumb { background: hsl(40 8% 78%); border-radius: 999px; }
 ::-webkit-scrollbar-track { background: transparent; }

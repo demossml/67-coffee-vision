@@ -1,62 +1,30 @@
 # 6.7 COFFEE VISION STUDIO
 
-Локальная платформа компьютерного зрения для кофейни **6.7 COFFEE**.
+Локальная платформа CV для кофейни **6.7 COFFEE**.
 
-**Только локальный режим** на вашем компьютере. Cloudflare, Workers, R2, Tunnel — не используются и не требуются.
+## Стек
 
-| Слой | Стек | Каталог |
-|------|------|---------|
-| Vision Engine | Python, FastAPI, MediaPipe, OpenCV, SQLite | `engine/` |
-| Studio UI | **TypeScript**, React, Vite, Tailwind | `studio/` |
-| Данные | `data/studio.db` + файлы на диске | `data/` |
+| Слой | Технологии | Обязательность |
+|------|------------|----------------|
+| **Studio (весь веб)** | TypeScript, React, Vite, Tailwind, **shadcn/ui** (Radix) | весь UI |
+| **Vision Engine** | Python, FastAPI, MediaPipe, OpenCV | только камеры, позы, инференс, MJPEG |
+| **Данные** | SQLite + диск `data/` | локально |
 
-## Возможности (локально)
+Cloudflare не используется.
 
-1. Live-камеры (RTSP через go2rtc) + скелет MediaPipe Pose Lite  
-2. Библиотека: загрузка MP4/MOV, миниатюры, офлайн-анализ поз  
-3. Annotation Studio: интервалы действий, классы на русском, история  
-4. Датасеты из разметки (train/val split)  
-5. Baseline-обучение (логистическая регрессия на landmark-векторах, scikit-learn)  
-6. Реестр моделей, задания (jobs), аналитика-сводка, зоны (API)  
-7. Всё хранится у вас на диске
+## UI
 
-## Быстрый старт
+- shadcn-компоненты: Button, Card, Slider, Switch, Input, Label, Badge, Separator, Skeleton
+- Токены CSS variables (палитра 6.7)
+- Шрифты: Inter + IBM Plex Mono
+- Настройки: ползунки FPS / JPEG / разрешения
 
-```bash
-./scripts/setup.sh      # venv, pip, модель, npm
-./scripts/run.sh        # Engine http://127.0.0.1:8000
-
-# UI (другой терминал)
-cd studio && npm run dev   # http://127.0.0.1:5173
-```
-
-Сборка UI в статику (один порт `:8000`):
+## Запуск
 
 ```bash
-cd studio && npm run build && cd .. && ./scripts/run.sh
+./scripts/setup.sh
+./scripts/run.sh                 # Engine :8000
+cd studio && npm install && npm run dev   # UI :5173
 ```
 
-Остановка: `./scripts/stop.sh`
-
-Камеры (опционально для Live): настройте go2rtc и `.env` (`CAMERA1_URL`, …). Без камер работают библиотека, разметка, API.
-
-## Типичный сценарий
-
-1. Загрузить видео в **Библиотека**  
-2. Нажать **Анализ** (позы → `data/poses/`)  
-3. В **Разметка** отметить интервал, например 80000–95000 мс → «Работа с кофемолкой»  
-4. **Датасеты** → создать из разметки  
-5. **Обучение** → эксперимент → метрики в карточке  
-
-## Документация
-
-- `PROJECT_BLUEPRINT.md` — исходная архитектура (этап Cloudflare в blueprint можно игнорировать)  
-- `AGENTS.md` — правила для агентов  
-- API: http://127.0.0.1:8000/api/docs после запуска  
-
-## Что сознательно не делаем
-
-- Нет публикации в интернет  
-- Нет Docker / Cloudflare Workers / R2 / Tunnel  
-- Нет 24/7 автозаписи — только загрузка и явные клипы  
-- Нет распознавания лиц; `person_id` не выдаётся за личность  
+Или `cd studio && npm run build` — статика с того же :8000.

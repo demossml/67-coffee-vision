@@ -9,12 +9,15 @@ import {
   GraduationCap,
   BarChart3,
   LineChart,
-  Settings,
+  Settings as SettingsIcon,
   Menu,
   X,
 } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/cn";
+import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import { Toaster } from "sonner";
 import Dashboard from "@/pages/Dashboard";
 import Live from "@/pages/Live";
 import LibraryPage from "@/pages/Library";
@@ -36,69 +39,69 @@ const NAV = [
   { to: "/training", label: "Обучение", icon: GraduationCap },
   { to: "/evaluation", label: "Оценка", icon: BarChart3 },
   { to: "/analytics", label: "Аналитика", icon: LineChart },
-  { to: "/settings", label: "Настройки", icon: Settings },
+  { to: "/settings", label: "Настройки", icon: SettingsIcon },
 ];
 
 export default function App() {
   const [open, setOpen] = useState(false);
 
-  return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-surface-muted">
-      {/* Mobile top bar */}
-      <header className="md:hidden flex items-center justify-between px-4 py-3 bg-brand text-white">
-        <div>
-          <div className="font-semibold tracking-wide text-sm">6.7 COFFEE</div>
-          <div className="text-[11px] text-brand-light/90">VISION STUDIO</div>
-        </div>
-        <button
-          type="button"
-          aria-label="Меню"
-          className="p-2 rounded-md hover:bg-brand-dark"
-          onClick={() => setOpen((v) => !v)}
+  const nav = (
+    <nav className="flex flex-1 flex-col gap-0.5 p-2">
+      {NAV.map(({ to, label, icon: Icon }) => (
+        <NavLink
+          key={to}
+          to={to}
+          end={to === "/"}
+          onClick={() => setOpen(false)}
+          className={({ isActive }) =>
+            cn(
+              "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
+              isActive
+                ? "bg-accent text-accent-foreground font-medium"
+                : "text-muted-foreground hover:bg-secondary hover:text-foreground"
+            )
+          }
         >
-          {open ? <X size={22} /> : <Menu size={22} />}
-        </button>
+          <Icon size={18} strokeWidth={1.75} />
+          {label}
+        </NavLink>
+      ))}
+    </nav>
+  );
+
+  return (
+    <div className="flex min-h-screen flex-col bg-background md:flex-row">
+      <Toaster position="top-right" richColors closeButton />
+
+      <header className="flex items-center justify-between border-b bg-card/80 px-4 py-3 backdrop-blur md:hidden">
+        <div>
+          <div className="text-sm font-semibold tracking-wide text-primary">6.7 COFFEE</div>
+          <div className="text-[11px] text-muted-foreground">VISION STUDIO</div>
+        </div>
+        <Button variant="ghost" size="icon" aria-label="Меню" onClick={() => setOpen((v) => !v)}>
+          {open ? <X size={20} /> : <Menu size={20} />}
+        </Button>
       </header>
 
-      {/* Sidebar */}
-      <aside
-        className={cn(
-          "bg-white border-r border-black/5 w-full md:w-56 md:min-h-screen md:flex md:flex-col shrink-0",
-          open ? "block" : "hidden md:flex"
-        )}
-      >
-        <div className="hidden md:block px-5 py-5 border-b border-black/5">
-          <div className="text-brand font-semibold tracking-wide">6.7 COFFEE</div>
-          <div className="text-xs text-ink-muted mt-0.5">VISION STUDIO</div>
+      {open && (
+        <div className="border-b bg-card md:hidden">
+          {nav}
         </div>
-        <nav className="flex-1 p-2 space-y-0.5">
-          {NAV.map(({ to, label, icon: Icon }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={to === "/"}
-              onClick={() => setOpen(false)}
-              className={({ isActive }) =>
-                cn(
-                  "flex items-center gap-2.5 px-3 py-2 rounded-md text-sm transition-colors",
-                  isActive
-                    ? "bg-brand-light text-brand-dark font-medium"
-                    : "text-ink-muted hover:bg-surface-muted hover:text-ink"
-                )
-              }
-            >
-              <Icon size={18} strokeWidth={1.75} />
-              {label}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="p-4 text-[11px] text-ink-muted border-t border-black/5">
-          Локальный режим · v0.2.0
+      )}
+
+      <aside className="hidden w-56 shrink-0 flex-col border-r bg-card md:flex">
+        <div className="px-5 py-5">
+          <div className="text-sm font-semibold tracking-wide text-primary">6.7 COFFEE</div>
+          <div className="mt-0.5 text-[11px] text-muted-foreground">VISION STUDIO</div>
+        </div>
+        <Separator />
+        {nav}
+        <div className="mt-auto border-t p-4 text-[11px] text-muted-foreground">
+          Local · TypeScript UI · Python Engine
         </div>
       </aside>
 
-      {/* Content */}
-      <main className="flex-1 min-w-0 p-4 md:p-6">
+      <main className="min-w-0 flex-1 p-4 md:p-8">
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/live" element={<Live />} />
