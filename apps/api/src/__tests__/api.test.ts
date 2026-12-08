@@ -247,6 +247,20 @@ describe("Сверка чеков", () => {
   });
 });
 
+describe("Отчёт сверки", () => {
+  it("пустой отчёт содержит заметку о границах интерпретации", async () => {
+    const { app } = makeApp();
+    const body = (await (await app.request("/api/v1/reports/reconciliation")).json()) as {
+      summary: { total: number; byStatus: Record<string, number>; note: string };
+      unmatched: unknown[];
+    };
+    expect(body.summary.total).toBe(0);
+    expect(body.summary.byStatus).toEqual({});
+    expect(body.summary.note).toContain("не оценка сотрудника");
+    expect(body.unmatched).toEqual([]);
+  });
+});
+
 describe("Импорт чеков", () => {
   it("импортирует чеки и пропускает повторные", async () => {
     const { app } = makeApp();

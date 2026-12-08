@@ -33,6 +33,7 @@ import { answerQuestion } from "./assistant.js";
 import { clipRange, extractClip } from "./clips.js";
 import { parseReceipts } from "./pos_import.js";
 import { suggestMatch } from "./reconcile.js";
+import { summarizeReconciliation } from "./reports.js";
 import type { WorkerPool } from "./live.js";
 import {
   deleteSource,
@@ -842,6 +843,23 @@ export function createV1(ctx: ApiContext): Hono {
       reason: row.reason,
     });
     return c.json(updated);
+  });
+
+  v1.get("/reports/reconciliation", (c) => {
+    const rows = db.listReconciliations();
+    return c.json({
+      summary: summarizeReconciliation(
+        rows.map((row) => ({
+          status: String(row.status),
+          receipt_ts: row.receipt_ts as string | null,
+          event_ts: row.event_ts as string | null,
+          event_duration_ms: row.event_duration_ms as number | null,
+        })),
+      ),
+      unmatched: rows
+        .filter((row) => row.status === "unmatched" || row.status === "uncertain")
+        .slice(0, 20),
+    });
   });
 
   v1.get("/receipts", (c) => {

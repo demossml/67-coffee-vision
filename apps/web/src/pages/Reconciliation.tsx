@@ -26,14 +26,21 @@ function fmt(iso?: string | null) {
 export default function Reconciliation() {
   const qc = useQueryClient();
   const items = useQuery({ queryKey: ["reconciliations"], queryFn: () => api.reconciliations() });
+  const report = useQuery({ queryKey: ["reconciliation-report"], queryFn: () => api.reconciliationReport() });
   const run = useMutation({
     mutationFn: api.runReconciliation,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["reconciliations"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["reconciliations"] });
+      qc.invalidateQueries({ queryKey: ["reconciliation-report"] });
+    },
   });
   const review = useMutation({
     mutationFn: ({ id, status }: { id: string; status: "confirmed" | "rejected" }) =>
       api.patchReconciliation(id, status),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["reconciliations"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["reconciliations"] });
+      qc.invalidateQueries({ queryKey: ["reconciliation-report"] });
+    },
   });
 
   const rows: ReconciliationRow[] = items.data?.items ?? [];
@@ -60,6 +67,35 @@ export default function Reconciliation() {
           <span className="text-amber-700">Неуверенно: {summary.uncertain}</span>
           <span className="text-red-700">Не найдено: {summary.unmatched}</span>
         </div>
+      ) : null}
+
+      {report.data ? (
+        <Card className="p-4">
+          <h2 className="mb-2 text-sm font-medium">Наблюдаемые интервалы</h2>
+          <div className="grid gap-3 text-sm sm:grid-cols-3">
+            <div>
+              <div className="text-xs text-ink-muted">Всего сверок</div>
+              <div className="text-lg">{report.data.summary.total}</div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-muted">Присутствие в зоне, медиана</div>
+              <div className="text-lg">
+                {report.data.summary.presence.medianMs != null
+                  ? `${Math.round(report.data.summary.presence.medianMs / 1000)} с`
+                  : "—"}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-ink-muted">Чек относительно начала присутствия</div>
+              <div className="text-lg">
+                {report.data.summary.receiptToPresenceStart.medianMs != null
+                  ? `${Math.round(report.data.summary.receiptToPresenceStart.medianMs / 1000)} с`
+                  : "—"}
+              </div>
+            </div>
+          </div>
+          <p className="mt-3 text-xs text-ink-muted">{report.data.summary.note}</p>
+        </Card>
       ) : null}
 
       <Card className="overflow-x-auto p-4">

@@ -352,6 +352,17 @@ export const api = {
       "/api/v1/reconciliations/run",
       { method: "POST" },
     ),
+  reconciliationReport: () =>
+    req<{
+      summary: {
+        total: number;
+        byStatus: Record<string, number>;
+        presence: { count: number; medianMs: number | null; p90Ms: number | null };
+        receiptToPresenceStart: { count: number; medianMs: number | null; p90Ms: number | null };
+        note: string;
+      };
+      unmatched: ReconciliationRow[];
+    }>("/api/v1/reports/reconciliation"),
   patchReconciliation: (id: string, status: "confirmed" | "rejected") =>
     req<ReconciliationRow>(`/api/v1/reconciliations/${id}`, {
       method: "PATCH",
