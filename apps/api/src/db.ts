@@ -454,6 +454,53 @@ export class Db {
     );
   }
 
+  upsertReconciliation(row: Row): Row {
+    const id = String(row.id ?? newId("rec_"));
+    const ts = nowIso();
+    const existing = this.one("SELECT id FROM reconciliations WHERE receipt_id=?", row.receipt_id);
+    if (existing) {
+      this.run(
+        "UPDATE reconciliations SET event_id=?, status=?, band=?, reason=?, updated_at=? WHERE receipt_id=?",
+        row.event_id ?? null,
+        row.status,
+        row.band,
+        row.reason ?? null,
+        ts,
+        row.receipt_id,
+      );
+      return this.one("SELECT * FROM reconciliations WHERE receipt_id=?", row.receipt_id)!;
+    }
+    this.run(
+      `INSERT INTO reconciliations (id, receipt_id, event_id, status, band, reason, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      id,
+      row.receipt_id,
+      row.event_id ?? null,
+      row.status,
+      row.band,
+      row.reason ?? null,
+      ts,
+      ts,
+    );
+    return this.one("SELECT * FROM reconciliations WHERE id=?", id)!;
+  }
+
+  listReconciliations(): Row[] {
+    return this.rows(`
+      SELECT r.*, rc.external_id, rc.ts_utc AS receipt_ts, rc.total, rc.currency,
+             e.type AS event_type, e.ts_utc AS event_ts, e.duration_ms AS event_duration_ms
+      FROM reconciliations r
+      LEFT JOIN receipts rc ON rc.id = r.receipt_id
+      LEFT JOIN events e ON e.id = r.event_id
+      ORDER BY rc.ts_utc DESC
+      LIMIT 300
+    `);
+  }
+
+  getReconciliation(id: string): Row | undefined {
+    return this.one("SELECT * FROM reconciliations WHERE id=?", id);
+  }
+
   insertReceipt(row: Row): Row | null {
     const id = String(row.id ?? newId("rcpt_"));
     const existing = this.one("SELECT id FROM receipts WHERE external_id=?", row.external_id);

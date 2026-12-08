@@ -35,6 +35,7 @@ import SettingsPage from "@/pages/Settings";
 import Cameras from "@/pages/Cameras";
 import Zones from "@/pages/Zones";
 import Receipts from "@/pages/Receipts";
+import Reconciliation from "@/pages/Reconciliation";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -51,6 +52,7 @@ const NAV = [
   { to: "/cameras", label: "Камеры", icon: Video },
   { to: "/zones", label: "Зоны", icon: PenTool },
   { to: "/receipts", label: "Чеки", icon: Database },
+  { to: "/reconciliation", label: "Сверка", icon: Activity },
   { to: "/settings", label: "Настройки", icon: SettingsIcon },
 ];
 
@@ -129,6 +131,7 @@ export default function App() {
           <Route path="/cameras" element={<Cameras />} />
           <Route path="/zones" element={<Zones />} />
           <Route path="/receipts" element={<Receipts />} />
+          <Route path="/reconciliation" element={<Reconciliation />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>

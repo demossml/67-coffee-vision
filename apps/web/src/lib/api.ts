@@ -149,6 +149,21 @@ export type EventRow = {
   payload_json?: string | null;
 };
 
+export type ReconciliationRow = {
+  id: string;
+  receipt_id: string;
+  event_id?: string | null;
+  status: "matched" | "uncertain" | "unmatched" | "confirmed" | "rejected" | string;
+  band: string;
+  reason?: string | null;
+  external_id?: string | null;
+  receipt_ts?: string | null;
+  total?: number | null;
+  currency?: string | null;
+  event_type?: string | null;
+  event_ts?: string | null;
+};
+
 export type ReceiptRow = {
   id: string;
   external_id: string;
@@ -330,6 +345,18 @@ export const api = {
     req<ClipRow>(`/api/v1/events/${eventId}/clip`, { method: "POST" }),
   clipFileUrl: (id: string) => `${apiBase}/api/v1/clips/${id}/file`,
   receipts: () => req<{ items: ReceiptRow[]; total: number }>("/api/v1/receipts"),
+  reconciliations: () =>
+    req<{ items: ReconciliationRow[]; total: number }>("/api/v1/reconciliations"),
+  runReconciliation: () =>
+    req<{ ok: boolean; receipts: number; matched: number; uncertain: number; unmatched: number }>(
+      "/api/v1/reconciliations/run",
+      { method: "POST" },
+    ),
+  patchReconciliation: (id: string, status: "confirmed" | "rejected") =>
+    req<ReconciliationRow>(`/api/v1/reconciliations/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }),
   importReceipts: (payload: unknown) =>
     req<{ ok: boolean; imported: number; skipped: number; items: ReceiptRow[] }>("/api/v1/pos/import", {
       method: "POST",

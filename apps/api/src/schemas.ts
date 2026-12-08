@@ -124,3 +124,10 @@ export const SourceUpdateSchema = z
     enabled: z.boolean().optional(),
   })
   .strict();
+
+export const ReconcilePatchSchema = z
+  .object({
+    status: z.enum(["confirmed", "rejected"]),
+    event_id: z.string().min(1).optional(),
+  })
+  .strict();

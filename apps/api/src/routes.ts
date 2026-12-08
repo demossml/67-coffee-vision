@@ -17,6 +17,7 @@ import {
   EventStatusSchema,
   ExperimentCreateSchema,
   ModelRegisterSchema,
+  ReconcilePatchSchema,
   SettingsPatchSchema,
   SourceCreateSchema,
   SourceUpdateSchema,
@@ -31,6 +32,7 @@ import type { JobRunner } from "./jobs.js";
 import { answerQuestion } from "./assistant.js";
 import { clipRange, extractClip } from "./clips.js";
 import { parseReceipts } from "./pos_import.js";
+import { suggestMatch } from "./reconcile.js";
 import type { WorkerPool } from "./live.js";
 import {
   deleteSource,
@@ -797,6 +799,49 @@ export function createV1(ctx: ApiContext): Hono {
       else skipped += 1;
     }
     return c.json({ ok: true, imported: imported.length, skipped, items: imported }, 201);
+  });
+
+  v1.post("/reconciliations/run", (c) => {
+    const receipts = db.listReceipts(1000);
+    const events = db.rows<{ id: string; type: string; ts_utc: string | null; duration_ms: number | null }>(
+      "SELECT id, type, ts_utc, duration_ms FROM events ORDER BY ts_utc DESC LIMIT 5000",
+    );
+    const counts = { matched: 0, uncertain: 0, unmatched: 0 };
+    for (const receipt of receipts) {
+      const match = suggestMatch(
+        { id: String(receipt.id), ts_utc: String(receipt.ts_utc) },
+        events,
+      );
+      counts[match.status] += 1;
+      db.upsertReconciliation({
+        receipt_id: receipt.id,
+        event_id: match.eventId,
+        status: match.status,
+        band: match.band,
+        reason: match.reason,
+      });
+    }
+    return c.json({ ok: true, receipts: receipts.length, ...counts });
+  });
+
+  v1.get("/reconciliations", (c) => {
+    const items = db.listReconciliations();
+    return c.json({ items, total: items.length });
+  });
+
+  v1.patch("/reconciliations/:id", jsonBody(ReconcilePatchSchema), (c) => {
+    const id = c.req.param("id");
+    const row = db.getReconciliation(id);
+    if (!row) throw new ApiError(404, "Сверка не найдена");
+    const body = c.req.valid("json");
+    const updated = db.upsertReconciliation({
+      receipt_id: row.receipt_id,
+      event_id: body.event_id ?? row.event_id,
+      status: body.status,
+      band: row.band,
+      reason: row.reason,
+    });
+    return c.json(updated);
   });
 
   v1.get("/receipts", (c) => {

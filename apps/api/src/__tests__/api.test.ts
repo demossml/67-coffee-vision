@@ -211,6 +211,42 @@ describe("История событий", () => {
   });
 });
 
+describe("Сверка чеков", () => {
+  it("run сопоставляет чек с событием, PATCH подтверждает", async () => {
+    const { app, db } = makeApp();
+    db.insertReceipt({
+      external_id: "r1",
+      ts_utc: "2026-01-01T10:10:00Z",
+      total: 250,
+      currency: "RUB",
+      source: "test",
+    });
+    db.insertEvent({
+      type: "zone_enter",
+      camera_id: 1,
+      ts_utc: "2026-01-01T10:08:00Z",
+      payload_json: '{"zone_id":"z1"}',
+    });
+
+    const run = await app.request("/api/v1/reconciliations/run", { method: "POST" });
+    expect(run.status).toBe(200);
+    expect(await run.json()).toMatchObject({ receipts: 1, matched: 1 });
+
+    const list = (await (await app.request("/api/v1/reconciliations")).json()) as {
+      items: { id: string; status: string; event_type?: string }[];
+    };
+    expect(list.items[0]).toMatchObject({ status: "matched", event_type: "zone_enter" });
+
+    const patch = await app.request(`/api/v1/reconciliations/${list.items[0].id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "confirmed" }),
+    });
+    expect(patch.status).toBe(200);
+    expect(((await patch.json()) as { status: string }).status).toBe("confirmed");
+  });
+});
+
 describe("Импорт чеков", () => {
   it("импортирует чеки и пропускает повторные", async () => {
     const { app } = makeApp();

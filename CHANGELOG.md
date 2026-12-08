@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.x — M6.4–6.5: сверка чеков и очередь решений
+
+### Добавлено
+- Таблица `reconciliations` (миграция 007) со статусами `matched / uncertain / unmatched / confirmed / rejected` и полосой `band`.
+- Правило сопоставления `apps/api/src/reconcile.ts`: окно 10 минут, приоритет `zone_dwell > zone_exit > zone_enter`, при близких кандидатах — `uncertain`.
+- `POST /api/v1/reconciliations/run`, `GET /api/v1/reconciliations`, `PATCH /api/v1/reconciliations/:id`.
+- Экран «Сверка»: запуск, сводка, таблица «чек ↔ событие ↔ основание», подтверждение/отклонение человеком.
+- Тесты: 5 unit-сценариев правила и API-тест run + PATCH, e2e открытия страницы.
+
+### Не сделано в M6
+- Тайминги оплата→приготовление→выдача (6.6) и отчёт расхождений (6.7).
+
 ## 0.5.x — M6 (частично): импорт чеков POS
 
 ### Добавлено

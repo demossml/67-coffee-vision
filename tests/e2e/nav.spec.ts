@@ -8,6 +8,7 @@ const PAGES = [
   { path: "/cameras", title: "Камеры" },
   { path: "/zones", title: "Зоны" },
   { path: "/receipts", title: "Чеки" },
+  { path: "/reconciliation", title: "Сверка" },
   { path: "/settings", title: "Настройки" },
 ];
 
