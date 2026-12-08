@@ -13,6 +13,7 @@ import {
   AnnotationPatchSchema,
   AssistantQuerySchema,
   DatasetCreateSchema,
+  EventBatchSchema,
   EventStatusSchema,
   ExperimentCreateSchema,
   ModelRegisterSchema,
@@ -354,6 +355,19 @@ export function createV1(ctx: ApiContext): Hono {
     });
   });
 
+  v1.get("/sources/:id/tracks", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const liveTracks = live.getTracks(id);
+    return c.json({ items: liveTracks.items, ts: liveTracks.ts, history: db.listTracks(id) });
+  });
+
+  v1.get("/tracks", (c) => {
+    const raw = c.req.query("camera_id");
+    const items = db.listTracks(raw ? Number(raw) : undefined);
+    return c.json({ items, total: items.length });
+  });
+
   v1.get("/sources/:id/stream", (c) => {
     const id = Number(c.req.param("id"));
     if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
@@ -644,12 +658,26 @@ export function createV1(ctx: ApiContext): Hono {
 
   v1.patch("/events/:id", jsonBody(EventStatusSchema), (c) => {
     const id = c.req.param("id");
-    const { status } = c.req.valid("json");
-    if (!db.one("SELECT id FROM events WHERE id=?", id)) {
-      throw new ApiError(404, "Событие не найдено");
+    const { status, note } = c.req.valid("json");
+    const row = db.setEventStatus(id, status, note);
+    if (!row) throw new ApiError(404, "Событие не найдено");
+    return c.json(row);
+  });
+
+  v1.get("/events/:id/history", (c) => {
+    const items = db.listEventHistory(c.req.param("id"));
+    return c.json({ items, total: items.length });
+  });
+
+  v1.post("/events/batch", jsonBody(EventBatchSchema), (c) => {
+    const { ids, status, note } = c.req.valid("json");
+    const updated: string[] = [];
+    const missing: string[] = [];
+    for (const id of ids) {
+      if (db.setEventStatus(id, status, note)) updated.push(id);
+      else missing.push(id);
     }
-    db.run("UPDATE events SET status=? WHERE id=?", status, id);
-    return c.json(db.one("SELECT * FROM events WHERE id=?", id));
+    return c.json({ ok: true, updated, missing });
   });
 
   v1.get("/zones", (c) => {

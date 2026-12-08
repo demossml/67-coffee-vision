@@ -73,7 +73,13 @@ export const ZoneSchema = z
   })
   .strict();
 
-export const EventStatusSchema = z.object({ status: statusEnum }).strict();
+export const EventStatusSchema = z
+  .object({ status: statusEnum, note: z.string().max(500).optional() })
+  .strict();
+
+export const EventBatchSchema = z
+  .object({ ids: z.array(z.string().min(1)).min(1).max(200), status: statusEnum, note: z.string().max(500).optional() })
+  .strict();
 
 export const AssistantQuerySchema = z
   .object({ question: z.string().trim().min(1).max(500) })

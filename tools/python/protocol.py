@@ -17,9 +17,30 @@ def env_num(name: str, default, cast=float):
         return default
 
 
-def encode_frame(jpeg: bytes) -> bytes:
-    """4 байта big-endian длины + JPEG."""
-    return struct.pack(">I", len(jpeg)) + jpeg
+def encode_frame(jpeg: bytes, header: dict | None = None) -> bytes:
+    """Кадр: [длина всего][длина JSON-заголовка][JSON][JPEG].
+
+    Без заголовка — старый формат [длина][JPEG].
+    """
+    if header is None:
+        return struct.pack(">I", len(jpeg)) + jpeg
+    header_bytes = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode()
+    total = 4 + len(header_bytes) + len(jpeg)
+    return struct.pack(">I", total) + struct.pack(">I", len(header_bytes)) + header_bytes + jpeg
+
+
+def decode_frame(payload: bytes):
+    """Обратный разбор: (header | None, jpeg)."""
+    if len(payload) < 4:
+        return None, b""
+    header_len = struct.unpack(">I", payload[:4])[0]
+    if header_len > len(payload) - 4 or not payload[4:5] == b"{":
+        return None, payload
+    try:
+        header = json.loads(payload[4:4 + header_len].decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None, payload
+    return header, payload[4 + header_len:]
 
 
 class Commands:

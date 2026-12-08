@@ -387,6 +387,27 @@ export class Db {
     return this.one("SELECT * FROM events WHERE id=?", id)!;
   }
 
+  setEventStatus(id: string, status: string, note?: string | null): Row | undefined {
+    const event = this.one("SELECT id, status FROM events WHERE id=?", id);
+    if (!event) return undefined;
+    this.run("UPDATE events SET status=? WHERE id=?", status, id);
+    this.run(
+      "INSERT INTO event_history (event_id, status, note, changed_at) VALUES (?,?,?,?)",
+      id,
+      status,
+      note ?? null,
+      nowIso(),
+    );
+    return this.one("SELECT * FROM events WHERE id=?", id);
+  }
+
+  listEventHistory(eventId: string): Row[] {
+    return this.rows(
+      "SELECT * FROM event_history WHERE event_id=? ORDER BY id ASC",
+      eventId,
+    );
+  }
+
   listZones(cameraId?: number): Row[] {
     return cameraId !== undefined
       ? this.rows("SELECT * FROM zones WHERE camera_id=?", cameraId)
@@ -415,6 +436,28 @@ export class Db {
       );
     }
     return this.one("SELECT * FROM zones WHERE id=?", id)!;
+  }
+
+  upsertTrack(cameraId: number, trackKey: string, bbox: number[]): void {
+    const id = `${cameraId}:${trackKey}`;
+    const ts = nowIso();
+    this.run(
+      `INSERT INTO tracks (id, camera_id, track_key, first_seen, last_seen, bbox_json, state)
+       VALUES (?,?,?,?,?,?,'active')
+       ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen, bbox_json=excluded.bbox_json, state='active'`,
+      id,
+      cameraId,
+      trackKey,
+      ts,
+      ts,
+      JSON.stringify(bbox),
+    );
+  }
+
+  listTracks(cameraId?: number): Row[] {
+    return cameraId !== undefined
+      ? this.rows("SELECT * FROM tracks WHERE camera_id=? ORDER BY last_seen DESC LIMIT 200", cameraId)
+      : this.rows("SELECT * FROM tracks ORDER BY last_seen DESC LIMIT 200");
   }
 
   deleteZone(id: string): void {

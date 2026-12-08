@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from protocol import Commands, encode_frame, point_in_polygon, read_stdin, zones_present
+from protocol import Commands, decode_frame, encode_frame, point_in_polygon, read_stdin, zones_present
 
 
 def test_encode_frame_prefixes_length():
@@ -57,3 +57,19 @@ def test_zones_present_uses_hip_midpoint():
     zone = {"id": "z1", "polygon": [[0.2, 0.5], [0.5, 0.5], [0.5, 0.8], [0.2, 0.8]]}
     assert zones_present([landmarks], [zone]) == ["z1"]
     assert zones_present([landmarks], [{"id": "z2", "polygon": [[0.7, 0.7], [0.9, 0.7], [0.9, 0.9]]}]) == []
+
+
+def test_encode_frame_v2_roundtrip():
+    header = {"ts_ms": 123, "tracks": [{"id": "t1", "bbox": [0.1, 0.2, 0.3, 0.4]}]}
+    frame = encode_frame(b"\xff\xd8jpeg\xff\xd9", header)
+    assert struct.unpack(">I", frame[:4])[0] == len(frame) - 4
+    decoded_header, jpeg = decode_frame(frame[4:])
+    assert decoded_header == header
+    assert jpeg == b"\xff\xd8jpeg\xff\xd9"
+
+
+def test_decode_frame_v1_fallback():
+    jpeg = b"\xff\xd8old\xff\xd9"
+    header, payload = decode_frame(encode_frame(jpeg)[4:])
+    assert header is None
+    assert payload == jpeg

@@ -20,6 +20,7 @@ import cv2
 from pose import PoseDetector, draw_pose
 from protocol import zones_present
 from protocol import Commands, encode_frame, env_num, read_stdin
+from tracker import IouTracker
 
 
 def log_meta(**fields) -> None:
@@ -29,9 +30,18 @@ def log_meta(**fields) -> None:
         pass
 
 
-def emit_frame(jpeg: bytes) -> None:
+def pose_bbox(landmarks, min_visibility: float = 0.3):
+    points = [p for p in landmarks if getattr(p, "visibility", 0.0) >= min_visibility]
+    if not points:
+        return None
+    xs = [max(0.0, min(1.0, p.x)) for p in points]
+    ys = [max(0.0, min(1.0, p.y)) for p in points]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def emit_frame(jpeg: bytes, header: dict | None = None) -> None:
     try:
-        sys.stdout.buffer.write(encode_frame(jpeg))
+        sys.stdout.buffer.write(encode_frame(jpeg, header))
         sys.stdout.buffer.flush()
     except (BrokenPipeError, OSError):
         pass
@@ -39,6 +49,7 @@ def emit_frame(jpeg: bytes) -> None:
 
 def main() -> None:
     commands = Commands()
+    tracker = IouTracker()
     threading.Thread(target=read_stdin, args=(commands,), daemon=True).start()
 
     model_path = os.environ.get("MODEL_PATH", "models/pose_landmarker_lite.task")
@@ -143,14 +154,39 @@ def main() -> None:
                 out = small.copy()
                 people = len(result.pose_landmarks) if result.pose_landmarks else 0
                 zone_ids = zones_present(result.pose_landmarks, snapshot.get("zones") or [])
+                boxes = [
+                    box
+                    for box in (pose_bbox(landmarks) for landmarks in result.pose_landmarks or [])
+                    if box is not None
+                ]
+                tracks = tracker.update(boxes, int(now * 1000))
                 if result.pose_landmarks and snapshot["pose_overlay"]:
                     for landmarks in result.pose_landmarks:
                         draw_pose(out, landmarks, width, height,
                                   show_points=bool(snapshot["show_points"]))
+                for track in tracks:
+                    x1, y1, _, _ = track.bbox
+                    cv2.putText(
+                        out,
+                        f"ID {track.key}",
+                        (max(2, int(x1 * width)), max(14, int(y1 * height) - 4)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.45,
+                        (0, 47, 167),
+                        1,
+                        cv2.LINE_AA,
+                    )
                 quality = int(snapshot["jpeg_quality"])
                 ok_jpeg, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, quality])
                 if ok_jpeg:
-                    emit_frame(buf.tobytes())
+                    emit_frame(
+                        buf.tobytes(),
+                        {
+                            "ts_ms": int(now * 1000),
+                            "tracks": [track.as_dict() for track in tracks],
+                            "zones": zone_ids,
+                        },
+                    )
 
                 proc_n += 1
                 if now - proc_t >= 1.0:
@@ -169,6 +205,7 @@ def main() -> None:
                     inference_ms=round(inference_ms, 1),
                     rss_mb=round(rss_mb, 1),
                     zones=zone_ids,
+                    tracks=len([t for t in tracks if t.confirmed]),
                     error=error,
                 )
             else:

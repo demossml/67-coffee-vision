@@ -19,6 +19,7 @@ config.applyPersisted(db.getSettings());
 seedSources(db, config);
 applySourcesToConfig(db, config);
 const blob = new BlobStore(join(REPO_ROOT, "data"));
+const DWELL_RULE_MS = 60_000;
 const lastZoneEnter = new Map<string, number>();
 const live = new WorkerPool(config, {
   zones: (cameraId) =>
@@ -28,6 +29,13 @@ const live = new WorkerPool(config, {
       purpose: String(zone.purpose),
       polygon: JSON.parse(String(zone.polygon_json)) as number[][],
     })),
+  onTracks: (cameraId, tracks) => {
+    for (const track of tracks) {
+      if (Array.isArray(track.bbox) && track.bbox.length === 4) {
+        db.upsertTrack(cameraId, track.id, track.bbox);
+      }
+    }
+  },
   onZone: (cameraId, zoneId, present) => {
     const key = `${cameraId}:${zoneId}`;
     const zone = db.listZones(cameraId).find((z) => String(z.id) === zoneId);
@@ -47,6 +55,15 @@ const live = new WorkerPool(config, {
       duration_ms: started === undefined ? null : Date.now() - started,
       payload_json: payload,
     });
+    // Правило, а не классификатор действия: длительное присутствие в рабочей зоне.
+    if (started !== undefined && Date.now() - started >= DWELL_RULE_MS) {
+      db.insertEvent({
+        camera_id: cameraId,
+        type: "zone_dwell",
+        duration_ms: Date.now() - started,
+        payload_json: payload,
+      });
+    }
   },
 });
 const jobs = new JobRunner(db, makeHandlers(config, db, blob));

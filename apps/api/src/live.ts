@@ -20,6 +20,7 @@ interface WorkerMetrics {
   inference_ms?: number;
   rss_mb?: number;
   zones?: string[];
+  tracks?: number;
   error?: string | null;
 }
 
@@ -30,9 +31,16 @@ export interface ZoneDef {
   polygon: number[][];
 }
 
+export interface Track {
+  id: string;
+  bbox: number[];
+  confirmed?: boolean;
+}
+
 export interface LiveDeps {
   zones?: (cameraId: number) => ZoneDef[];
   onZone?: (cameraId: number, zoneId: string, present: boolean) => void;
+  onTracks?: (cameraId: number, tracks: Track[]) => void;
 }
 
 export interface LiveStatus {
@@ -64,6 +72,9 @@ export class LiveBridge {
   private modelStatus = "unloaded";
   private expectedStop = false;
   private lastFrameAt: number | null = null;
+  private latestTracks: Track[] = [];
+  private latestFrameTs: number | null = null;
+  private lastTrackPersist = 0;
   private reconnects = 0;
   private startedAt: number | null = null;
   private watchdog: NodeJS.Timeout | null = null;
@@ -84,6 +95,10 @@ export class LiveBridge {
 
   getSeq(): number {
     return this.seq;
+  }
+
+  getTracks(): { items: Track[]; ts: number | null } {
+    return { items: this.latestTracks, ts: this.latestFrameTs };
   }
 
   isRunning(): boolean {
@@ -291,13 +306,43 @@ export class LiveBridge {
     while (this.stdoutBuf.length >= FRAME_HEADER) {
       const size = this.stdoutBuf.readUInt32BE(0);
       if (this.stdoutBuf.length < FRAME_HEADER + size) break;
-      const jpeg = this.stdoutBuf.subarray(FRAME_HEADER, FRAME_HEADER + size);
+      const payload = this.stdoutBuf.subarray(FRAME_HEADER, FRAME_HEADER + size);
       this.stdoutBuf = this.stdoutBuf.subarray(FRAME_HEADER + size);
-      this.latest = Buffer.from(jpeg);
+      const parsed = this.parsePayload(payload);
+      this.latest = parsed.jpeg;
+      if (parsed.header) {
+        if (Array.isArray(parsed.header.tracks)) this.latestTracks = parsed.header.tracks;
+        if (typeof parsed.header.ts_ms === "number") this.latestFrameTs = parsed.header.ts_ms;
+        const now = Date.now();
+        if (this.latestTracks.length > 0 && now - this.lastTrackPersist > 1000) {
+          this.lastTrackPersist = now;
+          this.deps.onTracks?.(this.cameraId, this.latestTracks);
+        }
+      }
       this.seq += 1;
       this.lastFrameAt = Date.now();
+      this.metrics.tracks = this.latestTracks.filter((t) => t.confirmed).length;
       if (this.metrics.error) this.metrics.error = null;
     }
+  }
+
+  /** Разбор [длина JSON][JSON][JPEG]; при ошибке считаем payload целиком JPEG. */
+  private parsePayload(payload: Buffer): { header: { tracks?: Track[]; ts_ms?: number } | null; jpeg: Buffer } {
+    if (payload.length >= 5 && payload[4] === 0x7b) {
+      const headerLen = payload.readUInt32BE(0);
+      if (headerLen > 0 && headerLen <= payload.length - 4) {
+        try {
+          const header = JSON.parse(payload.subarray(4, 4 + headerLen).toString("utf8")) as {
+            tracks?: Track[];
+            ts_ms?: number;
+          };
+          return { header, jpeg: Buffer.from(payload.subarray(4 + headerLen)) };
+        } catch {
+          /* не JSON — старый формат */
+        }
+      }
+    }
+    return { header: null, jpeg: Buffer.from(payload) };
   }
 
   private onStderr(chunk: Buffer): void {
@@ -390,6 +435,10 @@ export class WorkerPool {
 
   getSeq(id?: number): number {
     return this.bridge(id ?? this.primaryId).getSeq();
+  }
+
+  getTracks(id?: number): { items: Track[]; ts: number | null } {
+    return this.bridge(id ?? this.primaryId).getTracks();
   }
 
   isRunning(id?: number): boolean {

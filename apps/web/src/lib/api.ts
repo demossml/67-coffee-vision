@@ -142,6 +142,7 @@ export type EventRow = {
   video_id?: string | null;
   start_ms?: number | null;
   ts_utc?: string | null;
+  duration_ms?: number | null;
   confidence?: number | null;
   model_id?: string | null;
   model_version?: string | null;
@@ -294,6 +295,15 @@ export const api = {
     req<{ items: EventRow[]; total: number }>(
       videoId ? `/api/v1/events?video_id=${encodeURIComponent(videoId)}` : "/api/v1/events"
     ),
+  eventHistory: (id: string) =>
+    req<{ items: { id: number; status: string; note?: string | null; changed_at: string }[]; total: number }>(
+      `/api/v1/events/${id}/history`,
+    ),
+  batchEvents: (ids: string[], status: string) =>
+    req<{ ok: boolean; updated: string[]; missing: string[] }>("/api/v1/events/batch", {
+      method: "POST",
+      body: JSON.stringify({ ids, status }),
+    }),
   patchEvent: (id: string, status: string) =>
     req<EventRow>(`/api/v1/events/${id}`, {
       method: "PATCH",

@@ -175,6 +175,56 @@ describe("Зоны", () => {
   });
 });
 
+describe("История событий", () => {
+  it("каждое решение пишется в append-only историю", async () => {
+    const { app, db } = makeApp();
+    const event = db.insertEvent({ type: "zone_enter", camera_id: 1, payload_json: '{"zone_id":"z1"}' });
+    const id = String(event.id);
+
+    for (const status of ["confirmed", "rejected"]) {
+      const res = await app.request(`/api/v1/events/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, note: "проверка" }),
+      });
+      expect(res.status).toBe(200);
+    }
+
+    const history = (await (await app.request(`/api/v1/events/${id}/history`)).json()) as {
+      items: { status: string }[];
+    };
+    expect(history.items.map((h) => h.status)).toEqual(["confirmed", "rejected"]);
+  });
+
+  it("batch обновляет существующие и сообщает об отсутствующих", async () => {
+    const { app, db } = makeApp();
+    const event = db.insertEvent({ type: "zone_exit", camera_id: 1 });
+    const res = await app.request("/api/v1/events/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [String(event.id), "evt_missing"], status: "confirmed" }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { updated: string[]; missing: string[] };
+    expect(body.updated).toEqual([String(event.id)]);
+    expect(body.missing).toEqual(["evt_missing"]);
+  });
+});
+
+describe("Треки", () => {
+  it("история треков пуста на свежей базе, live-треки доступны", async () => {
+    const { app } = makeApp();
+    const live = (await (await app.request("/api/v1/sources/1/tracks")).json()) as {
+      items: unknown[];
+      history: unknown[];
+    };
+    expect(live.items).toEqual([]);
+    expect(live.history).toEqual([]);
+    const all = (await (await app.request("/api/v1/tracks")).json()) as { total: number };
+    expect(all.total).toBe(0);
+  });
+});
+
 describe("Источники камер", () => {
   it("список источников содержит поля состояния", async () => {
     const { app } = makeApp();
