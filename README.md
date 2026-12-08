@@ -75,3 +75,5 @@ curl -s http://127.0.0.1:8000/api/v1/health
 - `AGENTS.md` — правила работы и структура
 - `docs/PRIVACY.md`, `docs/INSTALLATION.md`
 - `PROJECT_BLUEPRINT.md` — исторический blueprint (этап 1)
+- `docs/research/` — конкурентное и UX-исследование, бизнес-логика, продуктовая
+  спецификация, дизайн-система, дорожная карта и отчёт о внедрении
