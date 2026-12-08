@@ -211,6 +211,34 @@ describe("История событий", () => {
   });
 });
 
+describe("Клипы и экспорт", () => {
+  it("CSV содержит заголовок и строку события", async () => {
+    const { app, db } = makeApp();
+    db.insertEvent({ type: "zone_enter", camera_id: 2, payload_json: '{"zone_id":"z\"1"}' });
+    const res = await app.request("/api/v1/events/export.csv");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/csv");
+    const text = await res.text();
+    const [header, row] = text.split("\n");
+    expect(header).toBe("id,type,status,camera_id,ts_utc,duration_ms,payload_json");
+    expect(row).toContain("zone_enter");
+    expect(text).toContain('""z""1""');
+  });
+
+  it("клип без привязки к записи отклоняется", async () => {
+    const { app, db } = makeApp();
+    const event = db.insertEvent({ type: "zone_exit", camera_id: 1 });
+    const res = await app.request(`/api/v1/events/${event.id}/clip`, { method: "POST" });
+    expect(res.status).toBe(422);
+  });
+
+  it("список клипов пуст на свежей базе", async () => {
+    const { app } = makeApp();
+    const body = (await (await app.request("/api/v1/clips")).json()) as { total: number };
+    expect(body.total).toBe(0);
+  });
+});
+
 describe("Треки", () => {
   it("история треков пуста на свежей базе, live-треки доступны", async () => {
     const { app } = makeApp();

@@ -1,8 +1,8 @@
 /** REST /api/v1 на Hono. Только локальный режим. */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
-import { extname } from "node:path";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, extname } from "node:path";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
 
@@ -29,6 +29,7 @@ import type { Config, RuntimeSettings } from "./config.js";
 import { newId, nowIso, type Db, type Row } from "./db.js";
 import type { JobRunner } from "./jobs.js";
 import { answerQuestion } from "./assistant.js";
+import { clipRange, extractClip } from "./clips.js";
 import type { WorkerPool } from "./live.js";
 import {
   deleteSource,
@@ -662,6 +663,74 @@ export function createV1(ctx: ApiContext): Hono {
     const row = db.setEventStatus(id, status, note);
     if (!row) throw new ApiError(404, "Событие не найдено");
     return c.json(row);
+  });
+
+  v1.get("/events/export.csv", (c) => {
+    const items = db.rows<Row>("SELECT * FROM events ORDER BY ts_utc DESC LIMIT 5000");
+    const header = ["id", "type", "status", "camera_id", "ts_utc", "duration_ms", "payload_json"];
+    const escape = (value: unknown): string => {
+      const text = value === null || value === undefined ? "" : String(value);
+      return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    };
+    const lines = [header.join(",")];
+    for (const row of items) {
+      lines.push(header.map((key) => escape(row[key])).join(","));
+    }
+    return new Response(lines.join("\n"), {
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="events.csv"',
+        "Cache-Control": "no-store",
+      },
+    });
+  });
+
+  v1.post("/events/:id/clip", async (c) => {
+    const event = db.one<Row>("SELECT * FROM events WHERE id=?", c.req.param("id"));
+    if (!event) throw new ApiError(404, "Событие не найдено");
+    if (!event.video_id) throw new ApiError(422, "Событие не привязано к записи — клип недоступен");
+    const video = db.getVideo(String(event.video_id));
+    if (!video) throw new ApiError(404, "Видео не найдено");
+    const range = clipRange(
+      event.start_ms as number | null,
+      event.duration_ms as number | null,
+      video.duration_ms as number | null,
+    );
+    const id = newId("clip_");
+    const key = `clips/${id}.mp4`;
+    const target = blob.path(key);
+    mkdirSync(dirname(target), { recursive: true });
+    await extractClip(blob.path(String(video.path_key)), target, range);
+    return c.json(
+      db.insertClip({
+        id,
+        event_id: event.id,
+        video_id: video.id,
+        path_key: key,
+        start_ms: range.startMs,
+        end_ms: range.endMs,
+      }),
+      201,
+    );
+  });
+
+  v1.get("/clips", (c) => {
+    const eventId = c.req.query("event_id");
+    const items = db.listClips(eventId || undefined);
+    return c.json({ items, total: items.length });
+  });
+
+  v1.get("/clips/:id/file", (c) => {
+    const clip = db.getClip(c.req.param("id"));
+    if (!clip) throw new ApiError(404, "Клип не найден");
+    const path = blob.path(String(clip.path_key));
+    if (!existsSync(path)) throw new ApiError(404, "Файл клипа отсутствует");
+    const range = c.req.header("range");
+    if (range) {
+      const ranged = rangeResponse(path, "video/mp4", range);
+      if (ranged) return ranged;
+    }
+    return fileResponse(path, "video/mp4", `clip-${clip.id}.mp4`);
   });
 
   v1.get("/events/:id/history", (c) => {

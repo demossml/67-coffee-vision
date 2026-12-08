@@ -35,6 +35,11 @@ export default function Events() {
     queryFn: () => api.eventHistory(selected as string),
     enabled: Boolean(selected),
   });
+  const clips = useQuery({
+    queryKey: ["clips", selected],
+    queryFn: () => api.clips(selected as string),
+    enabled: Boolean(selected),
+  });
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["events"] });
 
@@ -44,6 +49,10 @@ export default function Events() {
       refresh();
       qc.invalidateQueries({ queryKey: ["event-history", vars.id] });
     },
+  });
+  const makeClip = useMutation({
+    mutationFn: (id: string) => api.createClip(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["clips", selected] }),
   });
   const batch = useMutation({
     mutationFn: (next: string) => api.batchEvents([...checked], next),
@@ -71,6 +80,14 @@ export default function Events() {
         title="События"
         subtitle="Результат модели — не факт: подтверждение или отклонение остаётся за человеком"
         actions={
+          <div className="flex items-center gap-2">
+          <a
+            className="rounded-md border border-black/10 bg-white px-3 py-2 text-sm hover:bg-black/5"
+            href={api.eventsCsvUrl()}
+            download="events.csv"
+          >
+            Экспорт CSV
+          </a>
           <select
             className="rounded-md border border-black/10 bg-white px-3 py-2 text-sm"
             value={status}
@@ -82,11 +99,13 @@ export default function Events() {
             <option value="confirmed">Подтверждено</option>
             <option value="rejected">Отклонено</option>
           </select>
+          </div>
         }
       />
       {events.isError && <ErrorBox message={(events.error as Error).message} />}
       {review.isError && <ErrorBox message={(review.error as Error).message} />}
       {batch.isError && <ErrorBox message={(batch.error as Error).message} />}
+      {makeClip.isError && <ErrorBox message={(makeClip.error as Error).message} />}
 
       {items.length === 0 ? (
         <div className="bg-white rounded-xl border border-black/5 shadow-sm">
@@ -201,6 +220,43 @@ export default function Events() {
                     {String(current.payload_json)}
                   </pre>
                 ) : null}
+                <div>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-medium uppercase tracking-wide text-ink-muted">
+                      Клипы
+                    </h3>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!current.video_id || makeClip.isPending}
+                      onClick={() => makeClip.mutate(current.id)}
+                    >
+                      Создать клип
+                    </Button>
+                  </div>
+                  {!current.video_id ? (
+                    <p className="text-xs text-ink-muted">
+                      Событие без записи: клип можно сделать только для события из видеофайла.
+                    </p>
+                  ) : (clips.data?.items ?? []).length === 0 ? (
+                    <p className="text-xs text-ink-muted">Клипов пока нет.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {(clips.data?.items ?? []).map((clip) => (
+                        <div key={clip.id} className="space-y-1">
+                          <video
+                            src={api.clipFileUrl(clip.id)}
+                            controls
+                            className="w-full rounded border border-black/10"
+                          />
+                          <div className="text-[11px] text-ink-muted">
+                            {Math.round(clip.start_ms / 1000)}–{Math.round(clip.end_ms / 1000)} с
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <div>
                   <h3 className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-muted">
                     История решений

@@ -454,6 +454,32 @@ export class Db {
     );
   }
 
+  insertClip(row: Row): Row {
+    const id = String(row.id ?? newId("clip_"));
+    this.run(
+      `INSERT INTO clips (id, event_id, video_id, path_key, start_ms, end_ms, created_at)
+       VALUES (?,?,?,?,?,?,?)`,
+      id,
+      row.event_id ?? null,
+      row.video_id,
+      row.path_key,
+      row.start_ms,
+      row.end_ms,
+      nowIso(),
+    );
+    return this.one("SELECT * FROM clips WHERE id=?", id)!;
+  }
+
+  listClips(eventId?: string): Row[] {
+    return eventId !== undefined
+      ? this.rows("SELECT * FROM clips WHERE event_id=? ORDER BY created_at DESC", eventId)
+      : this.rows("SELECT * FROM clips ORDER BY created_at DESC LIMIT 200");
+  }
+
+  getClip(id: string): Row | undefined {
+    return this.one("SELECT * FROM clips WHERE id=?", id);
+  }
+
   listTracks(cameraId?: number): Row[] {
     return cameraId !== undefined
       ? this.rows("SELECT * FROM tracks WHERE camera_id=? ORDER BY last_seen DESC LIMIT 200", cameraId)

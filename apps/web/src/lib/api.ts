@@ -149,6 +149,15 @@ export type EventRow = {
   payload_json?: string | null;
 };
 
+export type ClipRow = {
+  id: string;
+  event_id?: string | null;
+  video_id: string;
+  start_ms: number;
+  end_ms: number;
+  created_at: string;
+};
+
 export type AssistantMetric = { label: string; value: string | number };
 
 export type AssistantEvidence = {
@@ -304,6 +313,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ ids, status }),
     }),
+  eventsCsvUrl: () => `${apiBase}/api/v1/events/export.csv`,
+  clips: (eventId: string) =>
+    req<{ items: ClipRow[]; total: number }>(`/api/v1/clips?event_id=${encodeURIComponent(eventId)}`),
+  createClip: (eventId: string) =>
+    req<ClipRow>(`/api/v1/events/${eventId}/clip`, { method: "POST" }),
+  clipFileUrl: (id: string) => `${apiBase}/api/v1/clips/${id}/file`,
   patchEvent: (id: string, status: string) =>
     req<EventRow>(`/api/v1/events/${id}`, {
       method: "PATCH",

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "@/lib/api";
 import { Badge, Button, Card, EmptyState, ErrorBox, PageHeader } from "@/components/ui";
@@ -23,12 +23,39 @@ export default function Annotation() {
   const [endMs, setEndMs] = useState(() => Number(params.get("end")) || 95000);
   const [classId, setClassId] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [rate, setRate] = useState(1);
 
   const anns = useQuery({
     queryKey: ["annotations", videoId],
     queryFn: () => api.annotations(videoId),
     enabled: !!videoId,
   });
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = rate;
+  }, [rate, videoId]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && /input|textarea|select/i.test(target.tagName)) return;
+      const video = videoRef.current;
+      if (!video) return;
+      if (event.key === "ArrowRight") video.currentTime = Math.min(video.duration || 0, video.currentTime + 1 / 30);
+      else if (event.key === "ArrowLeft") video.currentTime = Math.max(0, video.currentTime - 1 / 30);
+      else if (event.key.toLowerCase() === "l") video.currentTime = Math.min(video.duration || 0, video.currentTime + 5);
+      else if (event.key.toLowerCase() === "j") video.currentTime = Math.max(0, video.currentTime - 5);
+      else if (event.key === " ") {
+        event.preventDefault();
+        if (video.paused) void video.play();
+        else video.pause();
+      } else return;
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const selectedVideo = useMemo(
     () => videos.data?.items?.find((v) => v.id === videoId),
@@ -96,13 +123,36 @@ export default function Annotation() {
                 hint="Загрузите файл в Библиотеке, затем выберите его здесь."
               />
             ) : (
-              <div className="bg-black rounded-lg overflow-hidden aspect-video">
-                <video
-                  key={videoId}
-                  src={api.videoFileUrl(videoId)}
-                  controls
-                  className="w-full h-full"
-                />
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                  <label className="flex items-center gap-1">
+                    Скорость
+                    <select
+                      className="rounded border border-black/10 bg-white px-2 py-1"
+                      value={rate}
+                      onChange={(e) => setRate(Number(e.target.value))}
+                    >
+                      {[0.5, 1, 1.5, 2].map((value) => (
+                        <option key={value} value={value}>
+                          {value}×
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <span>← → кадр · J/L ±5 с · пробел пауза</span>
+                </div>
+                <div className="bg-black rounded-lg overflow-hidden aspect-video">
+                  <video
+                    key={videoId}
+                    ref={videoRef}
+                    src={api.videoFileUrl(videoId)}
+                    controls
+                    className="w-full h-full"
+                    onLoadedMetadata={(e) => {
+                      e.currentTarget.playbackRate = rate;
+                    }}
+                  />
+                </div>
               </div>
             )}
             {selectedVideo && (
