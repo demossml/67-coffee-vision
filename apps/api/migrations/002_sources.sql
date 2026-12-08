@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS sources (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  url_ref TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL DEFAULT 'rtsp',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);

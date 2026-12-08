@@ -1,0 +1,226 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { createApp } from "../app.js";
+import { BlobStore } from "../blob.js";
+import { Config } from "../config.js";
+import { Db } from "../db.js";
+import { JobRunner } from "../jobs.js";
+import { WorkerPool } from "../live.js";
+import { seedSources } from "../sources.js";
+
+function makeApp() {
+  const dir = mkdtempSync(join(tmpdir(), "cv-test-"));
+  const config = new Config();
+  const db = new Db(":memory:");
+  seedSources(db, config);
+  const blob = new BlobStore(join(dir, "data"));
+  const live = new WorkerPool(config);
+  const jobs = new JobRunner(db, {});
+  const app = createApp({ config, db, blob, live, jobs });
+  return { app, db, config };
+}
+
+describe("API smoke", () => {
+  it("health returns product and version", async () => {
+    const { app } = makeApp();
+    const res = await app.request("/api/v1/health");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.status).toBe("ok");
+    expect(body.product).toContain("6.7 COFFEE");
+  });
+
+  it("classes are seeded", async () => {
+    const { app } = makeApp();
+    const res = await app.request("/api/v1/classes");
+    const body = (await res.json()) as unknown[];
+    expect(body.length).toBe(12);
+  });
+
+  it("videos and events are empty on fresh db", async () => {
+    const { app } = makeApp();
+    const videos = await (await app.request("/api/v1/videos")).json();
+    expect(videos).toEqual({ items: [], total: 0 });
+    const events = await (await app.request("/api/v1/events")).json();
+    expect(events).toEqual({ items: [], total: 0 });
+  });
+
+  it("settings can be patched and validated", async () => {
+    const { app } = makeApp();
+    const patch = await app.request("/api/v1/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        analysis_fps: 10,
+        stream_jpeg_quality: 85,
+        process_width: 960,
+        process_height: 540,
+        stream_max_fps: 15,
+      }),
+    });
+    expect(patch.status).toBe(200);
+    const body = await patch.json();
+    expect(body.analysis_fps).toBe(10);
+    expect(body.process_width).toBe(960);
+
+    const invalid = await app.request("/api/v1/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ analysis_fps: 99 }),
+    });
+    expect(invalid.status).toBe(400);
+    const err = await invalid.json();
+    expect(err.error.message).toContain("analysis_fps");
+  });
+
+  it("rejects bad aspect ratio with 422", async () => {
+    const { app } = makeApp();
+    const res = await app.request("/api/v1/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ process_width: 1280, process_height: 360 }),
+    });
+    expect(res.status).toBe(422);
+  });
+
+  it("assistant answers POS question honestly", async () => {
+    const { app } = makeApp();
+    const res = await app.request("/api/v1/assistant/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "Есть ли расхождения с POS?" }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.intent).toBe("pos");
+    expect(body.answer).toContain("POS");
+    expect(Array.isArray(body.limitations)).toBe(true);
+  });
+
+  it("validates annotation payload", async () => {
+    const { app } = makeApp();
+    const res = await app.request("/api/v1/videos/vid_x/annotations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        video_id: "vid_x",
+        class_id: "cls_grinder",
+        start_ms: 100,
+        end_ms: 50,
+      }),
+    });
+    expect(res.status).toBe(400);
+    const err = await res.json();
+    expect(err.error.code).toBe("validation");
+  });
+
+  it("event status patch validates and 404s", async () => {
+    const { app } = makeApp();
+    const invalid = await app.request("/api/v1/events/evt_x", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "bad" }),
+    });
+    expect(invalid.status).toBe(400);
+
+    const missing = await app.request("/api/v1/events/evt_x", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "confirmed" }),
+    });
+    expect(missing.status).toBe(404);
+  });
+});
+
+describe("Зоны", () => {
+  it("сохраняет полигон, увеличивает версию и удаляет зону", async () => {
+    const { app } = makeApp();
+    const body = { camera_id: 1, name: "Бар", purpose: "workplace", polygon: [[0.1, 0.1], [0.5, 0.1], [0.5, 0.5]] };
+    const created = await app.request("/api/v1/zones", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(created.status).toBe(200);
+    const zone = (await created.json()) as { id: string; version: number };
+    expect(zone.version).toBe(1);
+
+    const updated = await app.request("/api/v1/zones", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, id: zone.id, name: "Бар 2" }),
+    });
+    const zone2 = (await updated.json()) as { version: number; name: string };
+    expect(zone2.version).toBe(2);
+    expect(zone2.name).toBe("Бар 2");
+
+    const removed = await app.request(`/api/v1/zones/${zone.id}`, { method: "DELETE" });
+    expect(removed.status).toBe(200);
+    const list = (await (await app.request("/api/v1/zones?camera_id=1")).json()) as { total: number };
+    expect(list.total).toBe(0);
+  });
+
+  it("отклоняет полигон с двумя точками", async () => {
+    const { app } = makeApp();
+    const res = await app.request("/api/v1/zones", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ camera_id: 1, name: "x", polygon: [[0, 0], [1, 1]] }),
+    });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("Источники камер", () => {
+  it("список источников содержит поля состояния", async () => {
+    const { app } = makeApp();
+    const items = (await (await app.request("/api/v1/sources")).json()) as Record<string, unknown>[];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items[0]).toMatchObject({ id: 1, uri_ref: "CAMERA1_URL", status: "stopped" });
+    expect(items[0]).toHaveProperty("reconnect_count");
+  });
+
+  it("создание источника требует заданной env-переменной", async () => {
+    const { app } = makeApp();
+    const bad = await app.request("/api/v1/sources", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Тест", url_ref: "CAMERA_MISSING_URL" }),
+    });
+    expect(bad.status).toBe(422);
+
+    process.env.CAMERA_TEST_URL = "rtsp://127.0.0.1:8554/test";
+    const ok = await app.request("/api/v1/sources", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Тест", url_ref: "CAMERA_TEST_URL" }),
+    });
+    expect(ok.status).toBe(201);
+    const created = (await ok.json()) as { id: number; name: string };
+    expect(created.name).toBe("Тест");
+
+    const patched = await app.request(`/api/v1/sources/${created.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Тест 2", enabled: false }),
+    });
+    expect(patched.status).toBe(200);
+    const start = await app.request(`/api/v1/sources/${created.id}/start`, { method: "POST" });
+    expect(start.status).toBe(409);
+
+    const removed = await app.request(`/api/v1/sources/${created.id}`, { method: "DELETE" });
+    expect(removed.status).toBe(200);
+    delete process.env.CAMERA_TEST_URL;
+  });
+
+  it("system отдаёт возраст кадра и число перезапусков", async () => {
+    const { app } = makeApp();
+    const body = (await (await app.request("/api/v1/system")).json()) as Record<string, unknown>;
+    expect(body).toHaveProperty("frame_age_ms");
+    expect(body).toHaveProperty("reconnect_count");
+  });
+});

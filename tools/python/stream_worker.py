@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import os
 import resource
-import struct
 import sys
 import threading
 import time
@@ -19,6 +18,8 @@ import time
 import cv2
 
 from pose import PoseDetector, draw_pose
+from protocol import zones_present
+from protocol import Commands, encode_frame, env_num, read_stdin
 
 
 def log_meta(**fields) -> None:
@@ -28,70 +29,9 @@ def log_meta(**fields) -> None:
         pass
 
 
-def env_num(name: str, default, cast=float):
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    try:
-        return cast(raw)
-    except (TypeError, ValueError):
-        return default
-
-
-class Commands:
-    """Настройки, которые можно менять из TypeScript на лету."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._values = {
-            "analysis_fps": env_num("ANALYSIS_FPS", 8.0),
-            "process_width": env_num("PROCESS_WIDTH", 640, int),
-            "process_height": env_num("PROCESS_HEIGHT", 360, int),
-            "jpeg_quality": env_num("JPEG_QUALITY", 85, int),
-            "pose_overlay": os.environ.get("POSE_OVERLAY", "1") != "0",
-            "show_points": os.environ.get("SHOW_POINTS", "1") != "0",
-            "camera_id": env_num("CAMERA_ID", 1, int),
-        }
-        self.stop = False
-
-    def get(self, key: str):
-        with self._lock:
-            return self._values.get(key)
-
-    def snapshot(self) -> dict:
-        with self._lock:
-            return dict(self._values)
-
-    def apply(self, message: dict) -> None:
-        with self._lock:
-            if message.get("stop"):
-                self.stop = True
-            for key in ("analysis_fps", "process_width", "process_height",
-                        "jpeg_quality", "pose_overlay", "show_points", "camera_id"):
-                if key in message:
-                    self._values[key] = message[key]
-
-    def stopped(self) -> bool:
-        with self._lock:
-            return self.stop
-
-
-def read_stdin(commands: Commands) -> None:
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            message = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(message, dict):
-            commands.apply(message)
-
-
 def emit_frame(jpeg: bytes) -> None:
     try:
-        sys.stdout.buffer.write(struct.pack(">I", len(jpeg)) + jpeg)
+        sys.stdout.buffer.write(encode_frame(jpeg))
         sys.stdout.buffer.flush()
     except (BrokenPipeError, OSError):
         pass
@@ -202,6 +142,7 @@ def main() -> None:
 
                 out = small.copy()
                 people = len(result.pose_landmarks) if result.pose_landmarks else 0
+                zone_ids = zones_present(result.pose_landmarks, snapshot.get("zones") or [])
                 if result.pose_landmarks and snapshot["pose_overlay"]:
                     for landmarks in result.pose_landmarks:
                         draw_pose(out, landmarks, width, height,
@@ -227,6 +168,7 @@ def main() -> None:
                     proc_fps=round(proc_fps, 1),
                     inference_ms=round(inference_ms, 1),
                     rss_mb=round(rss_mb, 1),
+                    zones=zone_ids,
                     error=error,
                 )
             else:

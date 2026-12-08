@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 — M0–M2: фундамент, источники, зоны
+
+### Добавлено
+- Zod-валидация всех изменяющих запросов API с единым форматом ошибок `{error:{code,message}}`.
+- SQL-миграции (`apps/api/migrations`, таблица `schema_migrations`) вместо монолитной схемы.
+- Vitest: 13 API-тестов; pytest: 6 тестов протокола воркера; Playwright e2e: 9 сценариев навигации.
+- `WorkerPool`: отдельный Python-воркер на камеру, сторож перезапускает зависший поток.
+- Таблица `sources` и CRUD `/api/v1/sources` (URL хранится только в env, в БД — имя переменной).
+- Метрики источника: `last_frame_at`, `frame_age_ms`, `reconnect_count`; `GET /sources/:id/snapshot`.
+- Страница «Камеры»: статусы, запуск/остановка/перезапуск, добавление источника.
+- Зоны: геометрия в Python-воркере, гистерезис входа/выхода (2/4 кадра), события `zone_enter`/`zone_exit`.
+- Редактор зон на кадре камеры (`/zones`), версионирование и удаление зон.
+
 ## 0.3.1 — настройки видео и анализа из Studio
 
 - Runtime-настройки: `analysis_fps`, `process_width/height`, `stream_jpeg_quality`, `stream_max_fps`

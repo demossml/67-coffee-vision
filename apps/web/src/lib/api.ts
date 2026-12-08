@@ -23,7 +23,22 @@ export type Source = {
   kind: string;
   enabled: boolean;
   status: string;
+  running?: boolean;
   uri_ref: string;
+  configured?: boolean;
+  last_frame_at?: number | null;
+  frame_age_ms?: number | null;
+  reconnect_count?: number;
+  error?: string | null;
+};
+
+export type Zone = {
+  id: string;
+  camera_id: number;
+  name: string;
+  purpose?: string | null;
+  polygon_json: string;
+  version?: number;
 };
 
 export type ActionClass = {
@@ -196,6 +211,13 @@ export const api = {
     req<{ ok: boolean }>(`/api/v1/sources/${id}/start`, { method: "POST" }),
   stopSource: (id: number) =>
     req<{ ok: boolean }>(`/api/v1/sources/${id}/stop`, { method: "POST" }),
+  restartSource: (id: number) =>
+    req<{ ok: boolean }>(`/api/v1/sources/${id}/restart`, { method: "POST" }),
+  createSource: (body: { name: string; url_ref: string }) =>
+    req<Source>("/api/v1/sources", { method: "POST", body: JSON.stringify(body) }),
+  patchSource: (id: number, body: { name?: string; enabled?: boolean }) =>
+    req<Source>(`/api/v1/sources/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteSource: (id: number) => req<{ ok: boolean }>(`/api/v1/sources/${id}`, { method: "DELETE" }),
   classes: () => req<ActionClass[]>("/api/v1/classes"),
   models: () => req<{ items: any[]; total: number }>("/api/v1/models"),
   videos: () => req<{ items: Video[]; total: number }>("/api/v1/videos"),
@@ -248,7 +270,7 @@ export const api = {
     ),
   jobs: () => req<{ items: Job[]; total: number }>("/api/v1/jobs"),
   zones: (cameraId?: number) =>
-    req<{ items: any[]; total: number }>(
+    req<{ items: Zone[]; total: number }>(
       cameraId != null ? `/api/v1/zones?camera_id=${cameraId}` : "/api/v1/zones"
     ),
   patchSettings: (body: RuntimeSettingsPatch) =>
@@ -259,6 +281,15 @@ export const api = {
     }),
   settings: () => req<RuntimeSettings>("/api/v1/settings"),
   streamUrl: (sourceId: number) => `${apiBase}/api/v1/sources/${sourceId}/stream`,
+  snapshotUrl: (sourceId: number) => `${apiBase}/api/v1/sources/${sourceId}/snapshot`,
+  saveZone: (body: {
+    id?: string;
+    camera_id: number;
+    name: string;
+    purpose?: string | null;
+    polygon: number[][];
+  }) => req<Zone>("/api/v1/zones", { method: "PUT", body: JSON.stringify(body) }),
+  deleteZone: (id: string) => req<{ ok: boolean }>(`/api/v1/zones/${id}`, { method: "DELETE" }),
   events: (videoId?: string) =>
     req<{ items: EventRow[]; total: number }>(
       videoId ? `/api/v1/events?video_id=${encodeURIComponent(videoId)}` : "/api/v1/events"

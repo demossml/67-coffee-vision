@@ -1,0 +1,134 @@
+"""Протокол воркера: команды из stdin и кадры в stdout (без MediaPipe)."""
+from __future__ import annotations
+
+import json
+import os
+import struct
+import threading
+
+
+def env_num(name: str, default, cast=float):
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return cast(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def encode_frame(jpeg: bytes) -> bytes:
+    """4 байта big-endian длины + JPEG."""
+    return struct.pack(">I", len(jpeg)) + jpeg
+
+
+class Commands:
+    """Настройки, которые можно менять из TypeScript на лету."""
+
+    KEYS = (
+        "analysis_fps",
+        "process_width",
+        "process_height",
+        "jpeg_quality",
+        "pose_overlay",
+        "show_points",
+        "camera_id",
+        "zones",
+    )
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._values = {
+            "analysis_fps": env_num("ANALYSIS_FPS", 8.0),
+            "process_width": env_num("PROCESS_WIDTH", 640, int),
+            "process_height": env_num("PROCESS_HEIGHT", 360, int),
+            "jpeg_quality": env_num("JPEG_QUALITY", 85, int),
+            "pose_overlay": os.environ.get("POSE_OVERLAY", "1") != "0",
+            "show_points": os.environ.get("SHOW_POINTS", "1") != "0",
+            "camera_id": env_num("CAMERA_ID", 1, int),
+            "zones": [],
+        }
+        self.stop = False
+
+    def get(self, key: str):
+        with self._lock:
+            return self._values.get(key)
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return dict(self._values)
+
+    def apply(self, message: dict) -> None:
+        with self._lock:
+            if message.get("stop"):
+                self.stop = True
+            for key in self.KEYS:
+                if key in message:
+                    self._values[key] = message[key]
+
+    def stopped(self) -> bool:
+        with self._lock:
+            return self.stop
+
+
+def read_stdin(commands: Commands, stream=None) -> None:
+    import sys
+
+    for line in stream or sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(message, dict):
+            commands.apply(message)
+
+
+def point_in_polygon(x: float, y: float, polygon) -> bool:
+    """Точка внутри полигона (ray casting), координаты нормализованы 0..1."""
+    points = [(float(p[0]), float(p[1])) for p in polygon or [] if len(p) >= 2]
+    if len(points) < 3:
+        return False
+    inside = False
+    j = len(points) - 1
+    for i, (xi, yi) in enumerate(points):
+        xj, yj = points[j]
+        if (yi > y) != (yj > y):
+            x_cross = (xj - xi) * (y - yi) / (yj - yi) + xi
+            if x < x_cross:
+                inside = not inside
+        j = i
+    return inside
+
+
+def person_anchor(landmarks, min_visibility: float = 0.3):
+    """Центр таза человека; None, если видимость недостаточна."""
+    points = [
+        landmarks[i]
+        for i in (23, 24)
+        if i < len(landmarks) and getattr(landmarks[i], "visibility", 0.0) >= min_visibility
+    ]
+    if not points:
+        return None
+    return (
+        sum(p.x for p in points) / len(points),
+        sum(p.y for p in points) / len(points),
+    )
+
+
+def zones_present(landmarks_list, zones, min_visibility: float = 0.3):
+    """ID зон, в которых находится хотя бы один человек."""
+    present = []
+    for landmarks in landmarks_list or []:
+        anchor = person_anchor(landmarks, min_visibility)
+        if anchor is None:
+            continue
+        for zone in zones or []:
+            zone_id = zone.get("id")
+            if zone_id in present:
+                continue
+            if point_in_polygon(anchor[0], anchor[1], zone.get("polygon")):
+                present.append(zone_id)
+    return present

@@ -8,13 +8,35 @@ import { promisify } from "node:util";
 
 import { PRODUCT, SETTING_RANGES, validAspect } from "@67coffee/shared";
 import { Hono } from "hono";
+import {
+  AnnotationCreateSchema,
+  AnnotationPatchSchema,
+  AssistantQuerySchema,
+  DatasetCreateSchema,
+  EventStatusSchema,
+  ExperimentCreateSchema,
+  ModelRegisterSchema,
+  SettingsPatchSchema,
+  SourceCreateSchema,
+  SourceUpdateSchema,
+  ZoneSchema,
+  jsonBody,
+} from "./schemas.js";
 
 import type { BlobStore } from "./blob.js";
 import type { Config, RuntimeSettings } from "./config.js";
 import { newId, nowIso, type Db, type Row } from "./db.js";
 import type { JobRunner } from "./jobs.js";
 import { answerQuestion } from "./assistant.js";
-import type { LiveBridge } from "./live.js";
+import type { WorkerPool } from "./live.js";
+import {
+  deleteSource,
+  getSource,
+  insertSource,
+  listSources,
+  resolveSourceUrl,
+  updateSource,
+} from "./sources.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -31,7 +53,7 @@ export interface ApiContext {
   config: Config;
   db: Db;
   blob: BlobStore;
-  live: LiveBridge;
+  live: WorkerPool;
   jobs: JobRunner;
 }
 
@@ -193,9 +215,6 @@ function rangeResponse(
   );
 }
 
-function toBool(value: unknown): boolean | undefined {
-  return typeof value === "boolean" ? value : undefined;
-}
 
 export function createV1(ctx: ApiContext): Hono {
   const { config, db, blob, live, jobs } = ctx;
@@ -222,6 +241,9 @@ export function createV1(ctx: ApiContext): Hono {
       port: config.port,
       pose_overlay: st.pose_overlay,
       show_points: st.show_points,
+      last_frame_at: st.last_frame_at,
+      frame_age_ms: st.frame_age_ms,
+      reconnect_count: st.reconnect_count,
       error: st.error,
     });
   });
@@ -243,46 +265,100 @@ export function createV1(ctx: ApiContext): Hono {
 
   // ---------- sources ----------
   v1.get("/sources", (c) => {
-    const st = live.getStatus();
-    const out = Object.keys(config.cameraUrls)
-      .map(Number)
-      .sort((a, b) => a - b)
-      .map((id) => {
-        let status = "idle";
-        if (id === st.camera_id) {
-          status = st.camera_status;
-          if (!st.running) status = "stopped";
-        }
-        return {
-          id,
-          name: `Камера ${id}`,
-          kind: "rtsp",
-          enabled: true,
-          status,
-          uri_ref: `CAMERA${id}_URL`,
-        };
-      });
-    return c.json(out);
+    const items = listSources(db).map((source) => {
+      const st = live.getStatusFor(source.id);
+      const status = st.running ? st.camera_status : "stopped";
+      return {
+        id: source.id,
+        name: source.name,
+        kind: source.kind,
+        enabled: Boolean(source.enabled),
+        status,
+        running: st.running,
+        uri_ref: source.url_ref,
+        configured: Boolean(resolveSourceUrl(source.url_ref, config)),
+        last_frame_at: st.last_frame_at,
+        frame_age_ms: st.frame_age_ms,
+        reconnect_count: st.reconnect_count,
+        error: st.error,
+      };
+    });
+    return c.json(items);
+  });
+
+  v1.post("/sources", jsonBody(SourceCreateSchema), (c) => {
+    const body = c.req.valid("json");
+    if (!resolveSourceUrl(body.url_ref, config)) {
+      throw new ApiError(422, `Переменная окружения ${body.url_ref} не задана`);
+    }
+    if (body.id !== undefined && getSource(db, body.id)) {
+      throw new ApiError(409, `Источник ${body.id} уже существует`);
+    }
+    const source = insertSource(db, body);
+    const url = resolveSourceUrl(source.url_ref, config);
+    if (url) config.cameraUrls[source.id] = url;
+    return c.json(source, 201);
+  });
+
+  v1.patch("/sources/:id", jsonBody(SourceUpdateSchema), (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const body = c.req.valid("json");
+    const source = updateSource(db, id, body);
+    return c.json(source);
+  });
+
+  v1.delete("/sources/:id", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    if (live.getStatusFor(id).running) {
+      throw new ApiError(409, "Сначала остановите источник");
+    }
+    deleteSource(db, id);
+    delete config.cameraUrls[id];
+    return c.json({ ok: true });
+  });
+
+  v1.post("/sources/:id/restart", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    live.restart(id);
+    return c.json({ ok: true, source_id: id });
   });
 
   v1.post("/sources/:id/start", (c) => {
     const id = Number(c.req.param("id"));
-    if (!(id in config.cameraUrls)) throw new ApiError(404, `Источник ${id} не найден`);
+    const source = getSource(db, id);
+    if (!source) throw new ApiError(404, `Источник ${id} не найден`);
+    if (!source.enabled) throw new ApiError(409, "Источник отключён");
+    const url = resolveSourceUrl(source.url_ref, config);
+    if (!url) throw new ApiError(422, `Переменная окружения ${source.url_ref} не задана`);
+    config.cameraUrls[id] = url;
     live.start(id);
-    return c.json({ ok: true, source_id: id, status: live.getStatus().camera_status });
+    return c.json({ ok: true, source_id: id, status: live.getStatusFor(id).camera_status });
   });
 
   v1.post("/sources/:id/stop", (c) => {
     const id = Number(c.req.param("id"));
-    live.stop();
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    live.stop(id);
     return c.json({ ok: true, source_id: id, status: "stopped" });
+  });
+
+  v1.get("/sources/:id/snapshot", (c) => {
+    const id = Number(c.req.param("id"));
+    const jpeg = live.getJpeg(id);
+    if (!jpeg) throw new ApiError(404, "Кадр ещё не получен");
+    return new Response(new Uint8Array(jpeg), {
+      headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" },
+    });
   });
 
   v1.get("/sources/:id/stream", (c) => {
     const id = Number(c.req.param("id"));
-    if (!(id in config.cameraUrls)) throw new ApiError(404, `Источник ${id} не найден`);
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
     return mjpegResponse(
-      () => ({ jpeg: live.getJpeg(), seq: live.getSeq() }),
+      () => ({ jpeg: live.getJpeg(id), seq: live.getSeq(id) }),
       config.settings.streamMaxFps,
       c.req.raw.signal,
     );
@@ -404,20 +480,17 @@ export function createV1(ctx: ApiContext): Hono {
     return c.json({ items, total: items.length });
   });
 
-  v1.post("/videos/:id/annotations", async (c) => {
+  v1.post("/videos/:id/annotations", jsonBody(AnnotationCreateSchema), (c) => {
     const videoId = c.req.param("id");
-    const body = (await c.req.json()) as Row;
+    const body = c.req.valid("json");
     if (body.video_id !== videoId) throw new ApiError(400, "video_id в пути и теле не совпадают");
-    if (Number(body.end_ms) <= Number(body.start_ms)) {
-      throw new ApiError(400, "end_ms должен быть больше start_ms");
-    }
     if (!db.getVideo(videoId)) throw new ApiError(404, "Видео не найдено");
     return c.json(db.insertAnnotation({ ...body, video_id: videoId }));
   });
 
-  v1.patch("/annotations/:id", async (c) => {
+  v1.patch("/annotations/:id", jsonBody(AnnotationPatchSchema), (c) => {
     const id = c.req.param("id");
-    const body = (await c.req.json()) as Row;
+    const body = c.req.valid("json");
     const fields: Row = Object.fromEntries(
       Object.entries(body).filter(([, v]) => v !== null && v !== undefined),
     );
@@ -474,12 +547,8 @@ export function createV1(ctx: ApiContext): Hono {
     return c.json(row);
   });
 
-  v1.post("/models/register", async (c) => {
-    const body = (await c.req.json()) as Row;
-    if (!body.id || !body.name || !body.task) {
-      throw new ApiError(422, "Нужны поля id, name, task");
-    }
-    return c.json(db.upsertModel(body));
+  v1.post("/models/register", jsonBody(ModelRegisterSchema), (c) => {
+    return c.json(db.upsertModel(c.req.valid("json")));
   });
 
   // ---------- datasets ----------
@@ -488,8 +557,8 @@ export function createV1(ctx: ApiContext): Hono {
     return c.json({ items, total: items.length });
   });
 
-  v1.post("/datasets", async (c) => {
-    const body = (await c.req.json()) as Row;
+  v1.post("/datasets", jsonBody(DatasetCreateSchema), (c) => {
+    const body = c.req.valid("json");
     const ds = db.insertDataset({
       name: body.name,
       task: body.task ?? "action_recognition",
@@ -524,8 +593,8 @@ export function createV1(ctx: ApiContext): Hono {
     return c.json({ items, total: items.length });
   });
 
-  v1.post("/experiments", async (c) => {
-    const body = (await c.req.json()) as Row;
+  v1.post("/experiments", jsonBody(ExperimentCreateSchema), (c) => {
+    const body = c.req.valid("json");
     if (!db.getDataset(body.dataset_id as string)) {
       throw new ApiError(404, "Датасет не найден");
     }
@@ -564,12 +633,8 @@ export function createV1(ctx: ApiContext): Hono {
     });
   });
 
-  v1.post("/assistant/query", async (c) => {
-    const body = (await c.req.json()) as { question?: string };
-    const question = (body.question ?? "").trim();
-    if (!question) throw new ApiError(422, "Вопрос пустой");
-    if (question.length > 500) throw new ApiError(422, "Вопрос длиннее 500 символов");
-    return c.json(answerQuestion(db, question));
+  v1.post("/assistant/query", jsonBody(AssistantQuerySchema), (c) => {
+    return c.json(answerQuestion(db, c.req.valid("json").question));
   });
 
   v1.get("/events", (c) => {
@@ -577,20 +642,13 @@ export function createV1(ctx: ApiContext): Hono {
     return c.json({ items, total: items.length });
   });
 
-  v1.patch("/events/:id", async (c) => {
+  v1.patch("/events/:id", jsonBody(EventStatusSchema), (c) => {
     const id = c.req.param("id");
-    const body = (await c.req.json()) as { status?: string };
-    const allowed = new Set(["detected", "uncertain", "confirmed", "rejected"]);
-    if (!body.status || !allowed.has(body.status)) {
-      throw new ApiError(
-        422,
-        "status должен быть одним из: detected, uncertain, confirmed, rejected",
-      );
-    }
+    const { status } = c.req.valid("json");
     if (!db.one("SELECT id FROM events WHERE id=?", id)) {
       throw new ApiError(404, "Событие не найдено");
     }
-    db.run("UPDATE events SET status=? WHERE id=?", body.status, id);
+    db.run("UPDATE events SET status=? WHERE id=?", status, id);
     return c.json(db.one("SELECT * FROM events WHERE id=?", id));
   });
 
@@ -600,17 +658,23 @@ export function createV1(ctx: ApiContext): Hono {
     return c.json({ items, total: items.length });
   });
 
-  v1.put("/zones", async (c) => {
-    const body = (await c.req.json()) as Row;
-    return c.json(
-      db.upsertZone({
-        id: body.id ?? null,
-        camera_id: body.camera_id,
-        name: body.name,
-        purpose: body.purpose ?? null,
-        polygon_json: JSON.stringify(body.polygon ?? []),
-      }),
-    );
+  v1.put("/zones", jsonBody(ZoneSchema), (c) => {
+    const body = c.req.valid("json");
+    const row = db.upsertZone({
+      id: body.id ?? null,
+      camera_id: body.camera_id,
+      name: body.name,
+      purpose: body.purpose ?? null,
+      polygon_json: JSON.stringify(body.polygon),
+    });
+    live.applyZones();
+    return c.json(row);
+  });
+
+  v1.delete("/zones/:id", (c) => {
+    db.deleteZone(c.req.param("id"));
+    live.applyZones();
+    return c.json({ ok: true });
   });
 
   // ---------- jobs ----------
@@ -628,43 +692,16 @@ export function createV1(ctx: ApiContext): Hono {
   // ---------- settings ----------
   v1.get("/settings", (c) => c.json(settingsPayload(config.settings)));
 
-  v1.patch("/settings", async (c) => {
-    const body = (await c.req.json()) as Record<string, unknown>;
-    const s = config.settings;
-    const checkRange = (key: keyof typeof SETTING_RANGES, value: unknown): number => {
-      const range = SETTING_RANGES[key];
-      const num = Number(value);
-      if (!Number.isFinite(num) || num < range.min || num > range.max) {
-        throw new ApiError(
-          422,
-          `${key}: допустимо ${range.min}–${range.max}, получено ${String(value)}`,
-        );
-      }
-      return num;
-    };
-
-    const next = { ...s };
-    if (body.analysis_fps !== undefined) {
-      next.analysisFps = checkRange("analysis_fps", body.analysis_fps);
-    }
-    if (body.stream_jpeg_quality !== undefined) {
-      next.streamJpegQuality = Math.round(
-        checkRange("stream_jpeg_quality", body.stream_jpeg_quality),
-      );
-    }
-    if (body.process_width !== undefined) {
-      next.processWidth = Math.round(checkRange("process_width", body.process_width));
-    }
-    if (body.process_height !== undefined) {
-      next.processHeight = Math.round(checkRange("process_height", body.process_height));
-    }
-    if (body.stream_max_fps !== undefined) {
-      next.streamMaxFps = checkRange("stream_max_fps", body.stream_max_fps);
-    }
-    const overlay = toBool(body.pose_overlay);
-    if (overlay !== undefined) next.poseOverlay = overlay;
-    const points = toBool(body.show_points);
-    if (points !== undefined) next.showPoints = points;
+  v1.patch("/settings", jsonBody(SettingsPatchSchema), (c) => {
+    const body = c.req.valid("json");
+    const next = { ...config.settings };
+    if (body.analysis_fps !== undefined) next.analysisFps = body.analysis_fps;
+    if (body.stream_jpeg_quality !== undefined) next.streamJpegQuality = body.stream_jpeg_quality;
+    if (body.process_width !== undefined) next.processWidth = body.process_width;
+    if (body.process_height !== undefined) next.processHeight = body.process_height;
+    if (body.stream_max_fps !== undefined) next.streamMaxFps = body.stream_max_fps;
+    if (body.pose_overlay !== undefined) next.poseOverlay = body.pose_overlay;
+    if (body.show_points !== undefined) next.showPoints = body.show_points;
 
     if (!validAspect(next.processWidth, next.processHeight)) {
       throw new ApiError(

@@ -1,4 +1,4 @@
-/** Мост к Python-воркеру камеры: JPEG-кадры (stdout) + метрики (stderr). */
+/** Мосты к Python-воркерам камер: JPEG-кадры (stdout) + метрики (stderr). */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { loadavg } from "node:os";
 import { resolve } from "node:path";
@@ -8,6 +8,8 @@ import { pythonBin, REPO_ROOT, toolPath } from "./python.js";
 
 const META_PREFIX = "#META#";
 const FRAME_HEADER = 4;
+const STALE_FRAME_MS = 15_000;
+const WATCHDOG_INTERVAL_MS = 3_000;
 
 interface WorkerMetrics {
   camera_id?: number;
@@ -17,7 +19,20 @@ interface WorkerMetrics {
   proc_fps?: number;
   inference_ms?: number;
   rss_mb?: number;
+  zones?: string[];
   error?: string | null;
+}
+
+export interface ZoneDef {
+  id: string;
+  name?: string;
+  purpose?: string;
+  polygon: number[][];
+}
+
+export interface LiveDeps {
+  zones?: (cameraId: number) => ZoneDef[];
+  onZone?: (cameraId: number, zoneId: string, present: boolean) => void;
 }
 
 export interface LiveStatus {
@@ -33,6 +48,9 @@ export interface LiveStatus {
   load: number;
   pose_overlay: boolean;
   show_points: boolean;
+  last_frame_at: number | null;
+  frame_age_ms: number | null;
+  reconnect_count: number;
   error: string | null;
 }
 
@@ -43,13 +61,22 @@ export class LiveBridge {
   private latest: Buffer | null = null;
   private seq = 0;
   private metrics: WorkerMetrics = {};
-  private cameraId: number;
   private modelStatus = "unloaded";
   private expectedStop = false;
+  private lastFrameAt: number | null = null;
+  private reconnects = 0;
+  private startedAt: number | null = null;
+  private watchdog: NodeJS.Timeout | null = null;
 
-  constructor(private readonly config: Config) {
-    this.cameraId = 1;
-  }
+  private readonly zoneInside = new Set<string>();
+  private readonly zoneEnter = new Map<string, number>();
+  private readonly zoneExit = new Map<string, number>();
+
+  constructor(
+    private readonly config: Config,
+    private readonly cameraId: number = 1,
+    private readonly deps: LiveDeps = {},
+  ) {}
 
   getJpeg(): Buffer | null {
     return this.latest;
@@ -63,15 +90,12 @@ export class LiveBridge {
     return this.child !== null && this.child.exitCode === null;
   }
 
-  start(cameraId?: number): void {
-    if (cameraId !== undefined) this.cameraId = cameraId;
-    if (this.isRunning()) {
-      this.send({ camera_id: this.cameraId });
-      return;
-    }
+  start(): void {
+    if (this.isRunning()) return;
     this.expectedStop = false;
     this.metrics = { status: "starting", camera_id: this.cameraId };
     this.modelStatus = "loading";
+    this.lastFrameAt = null;
     const env = {
       ...process.env,
       CAMERA_URLS: JSON.stringify(this.config.cameraUrls),
@@ -88,6 +112,7 @@ export class LiveBridge {
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child = child;
+    this.startedAt = Date.now();
     child.stdout.on("data", (chunk: Buffer) => this.onStdout(chunk));
     child.stderr.on("data", (chunk: Buffer) => this.onStderr(chunk));
     child.on("exit", (code) => {
@@ -97,11 +122,15 @@ export class LiveBridge {
       if (!this.expectedStop && code !== 0) {
         this.metrics.error = `Python worker exited with code ${code}`;
       }
+      this.clearWatchdog();
     });
+    this.startWatchdog();
+    this.applyZones();
   }
 
   stop(): void {
     this.expectedStop = true;
+    this.clearWatchdog();
     if (!this.child) return;
     this.send({ stop: true });
     const child = this.child;
@@ -111,18 +140,49 @@ export class LiveBridge {
     this.metrics.status = "stopped";
   }
 
-  switchCamera(cameraId: number): void {
-    if (!(cameraId in this.config.cameraUrls)) return;
-    this.cameraId = cameraId;
-    if (this.isRunning()) this.send({ camera_id: cameraId });
+  /** Перезапуск воркера без перезапуска API (используется сторожем и кнопкой «Перезапустить»). */
+  restart(): void {
+    this.reconnects += 1;
+    const wasRunning = this.isRunning();
+    this.expectedStop = true;
+    this.clearWatchdog();
+    const child = this.child;
+    if (child) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* уже завершён */
+      }
+      this.child = null;
+    }
+    if (!wasRunning && this.metrics.status === "stopped") return;
+    setTimeout(() => {
+      if (!this.isRunning()) {
+        this.expectedStop = false;
+        this.start();
+      }
+    }, 500).unref();
   }
 
   applySettings(): void {
     this.send(this.settingsMessage());
   }
 
+  applyZones(): void {
+    this.send({ zones: this.zonesList() });
+  }
+
+  private zonesList(): ZoneDef[] {
+    try {
+      return this.deps.zones?.(this.cameraId) ?? [];
+    } catch {
+      return [];
+    }
+  }
+
   getStatus(): LiveStatus {
     const status = this.metrics.status ?? (this.isRunning() ? "starting" : "stopped");
+    const frameAge = this.lastFrameAt === null ? null : Date.now() - this.lastFrameAt;
     return {
       camera_id: this.metrics.camera_id ?? this.cameraId,
       camera_status: status,
@@ -136,8 +196,60 @@ export class LiveBridge {
       load: loadavg()[0] ?? 0,
       pose_overlay: this.config.settings.poseOverlay,
       show_points: this.config.settings.showPoints,
+      last_frame_at: this.lastFrameAt,
+      frame_age_ms: frameAge,
+      reconnect_count: this.reconnects,
       error: this.metrics.error ?? null,
     };
+  }
+
+  private startWatchdog(): void {
+    this.clearWatchdog();
+    this.watchdog = setInterval(() => {
+      if (!this.isRunning()) return;
+      const now = Date.now();
+      const threshold = STALE_FRAME_MS * Math.min(this.reconnects + 1, 4);
+      const stale = this.lastFrameAt === null
+        ? this.startedAt !== null && now - this.startedAt > threshold
+        : now - this.lastFrameAt > threshold;
+      if (stale) {
+        this.metrics.error = "Поток не отдаёт кадры — воркер перезапущен";
+        this.restart();
+      }
+    }, WATCHDOG_INTERVAL_MS);
+    this.watchdog.unref();
+  }
+
+  private clearWatchdog(): void {
+    if (this.watchdog) clearInterval(this.watchdog);
+    this.watchdog = null;
+  }
+
+  /** Гистерезис: вход после 2 кадров, выход после 4 — защита от дребезга детекции. */
+  private handleZones(present: string[]): void {
+    const now = new Set(present.filter((id) => typeof id === "string"));
+    const ids = new Set<string>([...now, ...this.zoneInside]);
+    for (const zoneId of ids) {
+      if (now.has(zoneId)) {
+        this.zoneExit.set(zoneId, 0);
+        if (this.zoneInside.has(zoneId)) continue;
+        const streak = (this.zoneEnter.get(zoneId) ?? 0) + 1;
+        this.zoneEnter.set(zoneId, streak);
+        if (streak >= 2) {
+          this.zoneInside.add(zoneId);
+          this.zoneEnter.set(zoneId, 0);
+          this.deps.onZone?.(this.cameraId, zoneId, true);
+        }
+      } else if (this.zoneInside.has(zoneId)) {
+        const streak = (this.zoneExit.get(zoneId) ?? 0) + 1;
+        this.zoneExit.set(zoneId, streak);
+        if (streak >= 4) {
+          this.zoneInside.delete(zoneId);
+          this.zoneExit.set(zoneId, 0);
+          this.deps.onZone?.(this.cameraId, zoneId, false);
+        }
+      }
+    }
   }
 
   private workerEnv(): Record<string, string> {
@@ -183,6 +295,8 @@ export class LiveBridge {
       this.stdoutBuf = this.stdoutBuf.subarray(FRAME_HEADER + size);
       this.latest = Buffer.from(jpeg);
       this.seq += 1;
+      this.lastFrameAt = Date.now();
+      if (this.metrics.error) this.metrics.error = null;
     }
   }
 
@@ -197,6 +311,7 @@ export class LiveBridge {
           const meta = JSON.parse(line.slice(META_PREFIX.length)) as WorkerMetrics;
           this.metrics = { ...this.metrics, ...meta };
           if (meta.status === "connected") this.modelStatus = "loaded";
+          if (Array.isArray(meta.zones)) this.handleZones(meta.zones);
         } catch {
           /* некорректная метрика — пропускаем */
         }
@@ -205,5 +320,83 @@ export class LiveBridge {
       }
       idx = this.stderrBuf.indexOf("\n");
     }
+  }
+}
+
+/** Пул воркеров: один процесс на камеру, плюс «основная» камера для легаси-эндпоинтов. */
+export class WorkerPool {
+  private readonly bridges = new Map<number, LiveBridge>();
+  private primaryId = 1;
+
+  constructor(
+    private readonly config: Config,
+    private readonly deps: LiveDeps = {},
+  ) {}
+
+  bridge(id: number): LiveBridge {
+    let bridge = this.bridges.get(id);
+    if (!bridge) {
+      bridge = new LiveBridge(this.config, id, this.deps);
+      this.bridges.set(id, bridge);
+    }
+    return bridge;
+  }
+
+  start(id: number = this.primaryId): void {
+    this.primaryId = id;
+    const bridge = this.bridge(id);
+    bridge.start();
+  }
+
+  stop(id?: number): void {
+    if (id === undefined) {
+      for (const bridge of this.bridges.values()) bridge.stop();
+      return;
+    }
+    this.bridges.get(id)?.stop();
+  }
+
+  restart(id: number): void {
+    this.bridge(id).restart();
+  }
+
+  switchCamera(id: number): void {
+    if (this.bridge(id).isRunning()) {
+      this.primaryId = id;
+      return;
+    }
+    this.start(id);
+  }
+
+  applySettings(): void {
+    for (const bridge of this.bridges.values()) bridge.applySettings();
+  }
+
+  applyZones(): void {
+    for (const bridge of this.bridges.values()) bridge.applyZones();
+  }
+
+  getStatus(): LiveStatus {
+    return this.bridge(this.primaryId).getStatus();
+  }
+
+  getStatusFor(id: number): LiveStatus {
+    return this.bridges.get(id)?.getStatus() ?? this.bridge(id).getStatus();
+  }
+
+  getJpeg(id?: number): Buffer | null {
+    return this.bridge(id ?? this.primaryId).getJpeg();
+  }
+
+  getSeq(id?: number): number {
+    return this.bridge(id ?? this.primaryId).getSeq();
+  }
+
+  isRunning(id?: number): boolean {
+    return this.bridges.get(id ?? this.primaryId)?.isRunning() ?? false;
+  }
+
+  stopAll(): void {
+    this.stop();
   }
 }
