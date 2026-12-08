@@ -454,6 +454,29 @@ export class Db {
     );
   }
 
+  insertReceipt(row: Row): Row | null {
+    const id = String(row.id ?? newId("rcpt_"));
+    const existing = this.one("SELECT id FROM receipts WHERE external_id=?", row.external_id);
+    if (existing) return null;
+    this.run(
+      `INSERT INTO receipts (id, external_id, ts_utc, total, currency, source, payload_json, imported_at)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      id,
+      row.external_id,
+      row.ts_utc,
+      row.total,
+      row.currency ?? "RUB",
+      row.source ?? "manual",
+      row.payload_json ?? null,
+      nowIso(),
+    );
+    return this.one("SELECT * FROM receipts WHERE id=?", id)!;
+  }
+
+  listReceipts(limit = 200): Row[] {
+    return this.rows("SELECT * FROM receipts ORDER BY ts_utc DESC LIMIT ?", limit);
+  }
+
   insertClip(row: Row): Row {
     const id = String(row.id ?? newId("clip_"));
     this.run(

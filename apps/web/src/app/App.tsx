@@ -34,6 +34,7 @@ import Events from "@/pages/Events";
 import SettingsPage from "@/pages/Settings";
 import Cameras from "@/pages/Cameras";
 import Zones from "@/pages/Zones";
+import Receipts from "@/pages/Receipts";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -49,6 +50,7 @@ const NAV = [
   { to: "/assistant", label: "AI-помощник", icon: Sparkles },
   { to: "/cameras", label: "Камеры", icon: Video },
   { to: "/zones", label: "Зоны", icon: PenTool },
+  { to: "/receipts", label: "Чеки", icon: Database },
   { to: "/settings", label: "Настройки", icon: SettingsIcon },
 ];
 
@@ -126,6 +128,7 @@ export default function App() {
           <Route path="/events" element={<Events />} />
           <Route path="/cameras" element={<Cameras />} />
           <Route path="/zones" element={<Zones />} />
+          <Route path="/receipts" element={<Receipts />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>

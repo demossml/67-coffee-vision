@@ -149,6 +149,16 @@ export type EventRow = {
   payload_json?: string | null;
 };
 
+export type ReceiptRow = {
+  id: string;
+  external_id: string;
+  ts_utc: string;
+  total: number;
+  currency: string;
+  source: string;
+  imported_at: string;
+};
+
 export type ClipRow = {
   id: string;
   event_id?: string | null;
@@ -319,6 +329,12 @@ export const api = {
   createClip: (eventId: string) =>
     req<ClipRow>(`/api/v1/events/${eventId}/clip`, { method: "POST" }),
   clipFileUrl: (id: string) => `${apiBase}/api/v1/clips/${id}/file`,
+  receipts: () => req<{ items: ReceiptRow[]; total: number }>("/api/v1/receipts"),
+  importReceipts: (payload: unknown) =>
+    req<{ ok: boolean; imported: number; skipped: number; items: ReceiptRow[] }>("/api/v1/pos/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   patchEvent: (id: string, status: string) =>
     req<EventRow>(`/api/v1/events/${id}`, {
       method: "PATCH",

@@ -211,6 +211,36 @@ describe("История событий", () => {
   });
 });
 
+describe("Импорт чеков", () => {
+  it("импортирует чеки и пропускает повторные", async () => {
+    const { app } = makeApp();
+    const payload = {
+      receipts: [
+        { external_id: "r1", ts_utc: "2026-01-01T10:00:00Z", total: 250 },
+        { external_id: "r2", ts_utc: "2026-01-01T10:05:00Z", total: 180 },
+      ],
+    };
+    const first = await app.request("/api/v1/pos/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    expect(first.status).toBe(201);
+    const body = (await first.json()) as { imported: number; skipped: number };
+    expect(body).toMatchObject({ imported: 2, skipped: 0 });
+
+    const second = await app.request("/api/v1/pos/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    expect(((await second.json()) as { skipped: number }).skipped).toBe(2);
+
+    const list = (await (await app.request("/api/v1/receipts")).json()) as { total: number };
+    expect(list.total).toBe(2);
+  });
+});
+
 describe("Клипы и экспорт", () => {
   it("CSV содержит заголовок и строку события", async () => {
     const { app, db } = makeApp();

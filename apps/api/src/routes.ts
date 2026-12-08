@@ -30,6 +30,7 @@ import { newId, nowIso, type Db, type Row } from "./db.js";
 import type { JobRunner } from "./jobs.js";
 import { answerQuestion } from "./assistant.js";
 import { clipRange, extractClip } from "./clips.js";
+import { parseReceipts } from "./pos_import.js";
 import type { WorkerPool } from "./live.js";
 import {
   deleteSource,
@@ -772,6 +773,35 @@ export function createV1(ctx: ApiContext): Hono {
     db.deleteZone(c.req.param("id"));
     live.applyZones();
     return c.json({ ok: true });
+  });
+
+  // ---------- POS ----------
+  v1.post("/pos/import", async (c) => {
+    let payload: unknown;
+    try {
+      payload = await c.req.json();
+    } catch {
+      throw new ApiError(400, "Ожидается JSON с чеками");
+    }
+    let receipts;
+    try {
+      receipts = parseReceipts(payload);
+    } catch (err) {
+      throw new ApiError(400, err instanceof Error ? err.message : "Некорректный формат чеков");
+    }
+    const imported: Row[] = [];
+    let skipped = 0;
+    for (const receipt of receipts) {
+      const row = db.insertReceipt(receipt as unknown as Row);
+      if (row) imported.push(row);
+      else skipped += 1;
+    }
+    return c.json({ ok: true, imported: imported.length, skipped, items: imported }, 201);
+  });
+
+  v1.get("/receipts", (c) => {
+    const items = db.listReceipts(Number(c.req.query("limit")) || 200);
+    return c.json({ items, total: items.length });
   });
 
   // ---------- jobs ----------

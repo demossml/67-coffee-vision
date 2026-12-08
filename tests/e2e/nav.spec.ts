@@ -7,6 +7,7 @@ const PAGES = [
   { path: "/library", title: "Video Library" },
   { path: "/cameras", title: "Камеры" },
   { path: "/zones", title: "Зоны" },
+  { path: "/receipts", title: "Чеки" },
   { path: "/settings", title: "Настройки" },
 ];
 
