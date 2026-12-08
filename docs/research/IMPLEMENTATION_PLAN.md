@@ -267,6 +267,47 @@ Definition of Done для любой задачи:
 | Нагрузка при 2 камерах | лимиты FPS/качества, drop-oldest (M10.2) |
 | Потеря БД | бэкап-скрипт (M10.4) |
 
+
+## 9. Команды исполнения (шпаргалка)
+
+```bash
+# API-зависимости
+npm i -w @67coffee/api zod @hono/zod-validator
+npm i -D -w @67coffee/api vitest @vitest/coverage-v8
+
+# Web-зависимости
+npm i -w @67coffee/web recharts @tanstack/react-table date-fns
+
+# E2E и Python-тесты
+npm i -D @playwright/test && npx playwright install chromium
+.venv/bin/pip install pytest
+
+# Ежедневный цикл
+npm run build
+npm test -w @67coffee/api
+npx playwright test
+.venv/bin/python -m pytest tools/python/tests -q
+./scripts/run.sh      # затем ручная проверка сценария волны
+./scripts/stop.sh
+
+# Миграции (после M0.3)
+node apps/api/dist/migrate.js           # применяет migrations/*.sql
+node apps/api/dist/migrate.js --status  # список применённых
+```
+
+Соглашение по тестам:
+- unit API — `apps/api/src/__tests__/<feature>.test.ts`;
+- e2e — `tests/e2e/<сценарий>.spec.ts`;
+- Python — `tools/python/tests/test_<feature>.py`;
+- фикстуры — `tests/fixtures/` (видео, чеки, позы), без реальных персональных данных.
+
+## 10. Что считается «внедрено»
+
+Задача закрыта, когда: код в `main`, тест падает без изменения и проходит с ним,
+`/api/docs` обновлён (если менялся API), CHANGELOG дополнен, сценарий проверен на
+запущенном приложении. Волна закрыта, когда пройден её гейт и приложение работает
+на реальной камере без регрессий Live/Библиотеки/Разметки.
+
 ## 8. Оценка
 
 Суммарно ~120–160 часов, из них первая волна (M0–M2) — ~30–36 ч и уже даёт
