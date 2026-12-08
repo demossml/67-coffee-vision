@@ -1,4 +1,5 @@
 #!/bin/bash
+# Останавливает приложение (Hono API) по PID-файлу. go2rtc и Python-воркер не трогает напрямую.
 cd "$(dirname "$0")/.."
 if [ -f .app.pid ]; then
   PID=$(cat .app.pid)

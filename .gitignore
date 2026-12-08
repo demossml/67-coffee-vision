@@ -1,6 +1,18 @@
+# Node
+node_modules/
+apps/web/node_modules/
+apps/web/dist/
+apps/api/dist/
+packages/shared/dist/
+*.tsbuildinfo
+studio/node_modules/
+studio/dist/
+# Python
 .venv/
 __pycache__/
 *.py[cod]
+.pytest_cache/
+# Runtime
 .app.pid
 .env
 models/*.task
@@ -12,12 +24,9 @@ data/thumbnails/*
 data/datasets/*
 data/models/*
 data/exports/*
-studio/node_modules/
-studio/dist/
-*.log
-.DS_Store
-.pytest_cache/
+data/logs/*
 data/studio.db
 data/*.db-wal
 data/*.db-shm
-studio/tsconfig.tsbuildinfo
+*.log
+.DS_Store

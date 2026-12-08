@@ -1,0 +1,21 @@
+{
+  "name": "67-coffee-vision",
+  "private": true,
+  "version": "0.5.0",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "start": "node apps/api/dist/index.js",
+    "typecheck": "turbo run build"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.3",
+    "typescript": "^5.6.3"
+  },
+  "packageManager": "npm@11.12.1"
+}

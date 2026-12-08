@@ -33,3 +33,11 @@
 
 - Studio: shadcn/Radix, токены, Inter, Settings со Slider/Switch
 - Python только Vision Engine
+
+## 0.5.0 — монорепозиторий Turbo: TypeScript backend (Hono)
+
+- Структура: `apps/web` (TypeScript UI), `apps/api` (TypeScript/Hono), `packages/shared`, `tools/python`.
+- Backend перенесён с Python/FastAPI на TypeScript: Hono + node:sqlite; API v1, MJPEG, задания и валидация сохранены.
+- Python оставлен только как инструменты: `stream_worker.py` (камера→JPEG через stdout), `analyze_video.py`, `train_baseline.py`.
+- Runtime-настройки (FPS/JPEG/разрешение/FPS стрима) применяются к воркеру через stdin и сохраняются в SQLite.
+- Сборка и dev — Turbo (`npm run build`, `npm run dev`); скрипты setup/run/stop/check обновлены.

@@ -1,30 +1,27 @@
 #!/bin/bash
-set -e
+# Проверка готовности: Python, модель, Node, Turbo-сборка, ffprobe.
 cd "$(dirname "$0")/.."
-echo "=== 6.7 COFFEE VISION STUDIO — проверка ==="
-ok=0
-fail=0
 
-check() {
-  if eval "$2"; then
-    echo "  OK  $1"
-    ok=$((ok+1))
-  else
-    echo "  FAIL $1"
-    fail=$((fail+1))
-  fi
-}
+echo "=== Python (tools) ==="
+if [ -x .venv/bin/python ]; then
+  .venv/bin/python --version
+else
+  echo "MISSING (.venv)"; exit 1
+fi
 
-check "Python venv" "[ -d .venv ]"
-check "Модель .task" "[ -f models/pose_landmarker_lite.task ]"
-check "engine/main.py" "[ -f engine/main.py ]"
-check "studio/package.json" "[ -f studio/package.json ]"
-if [ -d .venv ]; then
-  check "import engine.config" ".venv/bin/python -c 'from engine.config import Settings; Settings()'"
+echo "=== Модель ==="
+if [ -f models/pose_landmarker_lite.task ]; then
+  echo "OK ($(wc -c < models/pose_landmarker_lite.task | tr -d ' ') байт)"
+else
+  echo "MISSING — запустите ./scripts/setup.sh"
 fi
-if command -v node >/dev/null 2>&1; then
-  check "Node.js" "node -v"
-fi
-echo "---"
-echo "OK: $ok  FAIL: $fail"
-[ "$fail" -eq 0 ]
+
+echo "=== Node / npm ==="
+node --version
+npm --version
+
+echo "=== ffprobe ==="
+command -v ffprobe >/dev/null 2>&1 && ffprobe -version | head -1 || echo "MISSING (импорт видео недоступен)"
+
+echo "=== Сборка (turbo) ==="
+npm run build >/dev/null && echo "OK" || { echo "FAILED"; exit 1; }

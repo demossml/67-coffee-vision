@@ -1,3 +1,7 @@
+> **Актуальная структура:** проект переведён на монорепозиторий Turbo —
+> `apps/web` (TypeScript UI), `apps/api` (TypeScript/Hono), `packages/shared`,
+> `tools/python` (только MediaPipe/sklearn). Этот документ — исторический blueprint этапа 1.
+
 # PROJECT_BLUEPRINT — 6.7 COFFEE VISION STUDIO
 
 Версия документа: 1.0 (этап 1, проектирование). Код продукта на этом этапе не пишется.

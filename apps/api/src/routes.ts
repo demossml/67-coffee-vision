@@ -1,0 +1,663 @@
+/** REST /api/v1 на Hono. Только локальный режим. */
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { extname } from "node:path";
+import { Readable } from "node:stream";
+import { promisify } from "node:util";
+
+import { PRODUCT, SETTING_RANGES, validAspect } from "@67coffee/shared";
+import { Hono } from "hono";
+
+import type { BlobStore } from "./blob.js";
+import type { Config, RuntimeSettings } from "./config.js";
+import { newId, nowIso, type Db, type Row } from "./db.js";
+import type { JobRunner } from "./jobs.js";
+import type { LiveBridge } from "./live.js";
+
+const execFileAsync = promisify(execFile);
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface ApiContext {
+  config: Config;
+  db: Db;
+  blob: BlobStore;
+  live: LiveBridge;
+  jobs: JobRunner;
+}
+
+const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".avi", ".mkv", ".webm"]);
+
+function settingsPayload(s: RuntimeSettings): Record<string, unknown> {
+  return {
+    analysis_fps: s.analysisFps,
+    process_width: s.processWidth,
+    process_height: s.processHeight,
+    stream_jpeg_quality: s.streamJpegQuality,
+    stream_max_fps: s.streamMaxFps,
+    pose_overlay: s.poseOverlay,
+    show_points: s.showPoints,
+    limits: Object.fromEntries(
+      Object.entries(SETTING_RANGES).map(([k, r]) => [k, [r.min, r.max]]),
+    ),
+  };
+}
+
+function mjpegResponse(
+  getFrame: () => { jpeg: Buffer | null; seq: number },
+  fps: number,
+  signal: AbortSignal,
+): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let lastSeq = -1;
+      let closed = false;
+      const tick = (): void => {
+        if (closed) return;
+        const { jpeg, seq } = getFrame();
+        if (jpeg && seq !== lastSeq) {
+          lastSeq = seq;
+          controller.enqueue(
+            Buffer.concat([
+              Buffer.from("--frame\r\nContent-Type: image/jpeg\r\n\r\n"),
+              jpeg,
+              Buffer.from("\r\n"),
+            ]),
+          );
+        }
+      };
+      const timer = setInterval(tick, Math.max(1000 / Math.max(1, fps), 10));
+      const close = (): void => {
+        closed = true;
+        clearInterval(timer);
+        try {
+          controller.close();
+        } catch {
+          /* уже закрыт */
+        }
+      };
+      signal.addEventListener("abort", close);
+    },
+  });
+  return new Response(body as unknown as BodyInit, {
+    headers: {
+      "Content-Type": "multipart/x-mixed-replace; boundary=frame",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+function fractionToNumber(value: string | undefined): number | null {
+  if (!value) return null;
+  const [a, b] = value.split("/").map(Number);
+  if (!Number.isFinite(a)) return null;
+  if (b === undefined || !Number.isFinite(b) || b === 0) return a || null;
+  return a / b;
+}
+
+async function probeVideo(path: string): Promise<Record<string, number | null>> {
+  try {
+    const { stdout } = await execFileAsync(
+      "ffprobe",
+      ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", path],
+      { maxBuffer: 4 * 1024 * 1024 },
+    );
+    const data = JSON.parse(stdout) as {
+      format?: { duration?: string };
+      streams?: Array<Record<string, unknown>>;
+    };
+    const video = (data.streams ?? []).find((s) => s.codec_type === "video");
+    const fps = fractionToNumber(video?.avg_frame_rate as string | undefined);
+    const duration = Number(data.format?.duration ?? 0);
+    return {
+      duration_ms: duration > 0 ? Math.round(duration * 1000) : null,
+      width: (video?.width as number) ?? null,
+      height: (video?.height as number) ?? null,
+      fps,
+    };
+  } catch {
+    return { duration_ms: null, width: null, height: null, fps: null };
+  }
+}
+
+function makeThumbnail(input: string, output: string): Promise<void> {
+  return execFileAsync("ffmpeg", [
+    "-y",
+    "-ss",
+    "0.5",
+    "-i",
+    input,
+    "-frames:v",
+    "1",
+    "-vf",
+    "scale=320:-2",
+    output,
+  ]).then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
+function videoMime(filename: string): string {
+  const ext = extname(filename).toLowerCase();
+  if (ext === ".webm") return "video/webm";
+  if (ext === ".mov") return "video/quicktime";
+  if (ext === ".mkv") return "video/x-matroska";
+  return "video/mp4";
+}
+
+function fileResponse(path: string, contentType: string, filename?: string): Response {
+  const size = statSync(path).size;
+  const headers: Record<string, string> = {
+    "Content-Type": contentType,
+    "Accept-Ranges": "bytes",
+    "Content-Length": String(size),
+  };
+  if (filename) headers["Content-Disposition"] = `inline; filename="${filename}"`;
+  return new Response(Readable.toWeb(createReadStream(path)) as unknown as BodyInit, {
+    headers,
+  });
+}
+
+function rangeResponse(
+  path: string,
+  contentType: string,
+  range: string,
+): Response | null {
+  const match = /bytes=(\d*)-(\d*)/.exec(range);
+  if (!match) return null;
+  const size = statSync(path).size;
+  const start = match[1] ? Number(match[1]) : 0;
+  const end = match[2] ? Number(match[2]) : size - 1;
+  if (start >= size || end < start) return null;
+  return new Response(
+    Readable.toWeb(createReadStream(path, { start, end })) as unknown as BodyInit,
+    {
+      status: 206,
+      headers: {
+        "Content-Type": contentType,
+        "Accept-Ranges": "bytes",
+        "Content-Range": `bytes ${start}-${end}/${size}`,
+        "Content-Length": String(end - start + 1),
+      },
+    },
+  );
+}
+
+function toBool(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
+}
+
+export function createV1(ctx: ApiContext): Hono {
+  const { config, db, blob, live, jobs } = ctx;
+  const v1 = new Hono();
+
+  // ---------- system ----------
+  v1.get("/health", (c) =>
+    c.json({ status: "ok", version: "0.5.0", product: PRODUCT }),
+  );
+
+  v1.get("/system", (c) => {
+    const st = live.getStatus();
+    return c.json({
+      camera_status: st.camera_status,
+      model_status: st.model_status,
+      running: st.running,
+      people: st.people,
+      src_fps: st.src_fps,
+      proc_fps: st.proc_fps,
+      inference_ms: st.inference_ms,
+      memory_mb: st.memory_mb,
+      load: Number(st.load.toFixed(2)),
+      host: config.host,
+      port: config.port,
+      pose_overlay: st.pose_overlay,
+      show_points: st.show_points,
+      error: st.error,
+    });
+  });
+
+  v1.get("/config/public", (c) =>
+    c.json({
+      product: PRODUCT,
+      api_version: "v1",
+      mode: "local",
+      host: config.host,
+      port: config.port,
+      cameras: Object.keys(config.cameraUrls).map(Number).sort((a, b) => a - b),
+      analysis_fps: config.settings.analysisFps,
+      process_size: [config.settings.processWidth, config.settings.processHeight],
+      stream_jpeg_quality: config.settings.streamJpegQuality,
+      stream_max_fps: config.settings.streamMaxFps,
+    }),
+  );
+
+  // ---------- sources ----------
+  v1.get("/sources", (c) => {
+    const st = live.getStatus();
+    const out = Object.keys(config.cameraUrls)
+      .map(Number)
+      .sort((a, b) => a - b)
+      .map((id) => {
+        let status = "idle";
+        if (id === st.camera_id) {
+          status = st.camera_status;
+          if (!st.running) status = "stopped";
+        }
+        return {
+          id,
+          name: `Камера ${id}`,
+          kind: "rtsp",
+          enabled: true,
+          status,
+          uri_ref: `CAMERA${id}_URL`,
+        };
+      });
+    return c.json(out);
+  });
+
+  v1.post("/sources/:id/start", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!(id in config.cameraUrls)) throw new ApiError(404, `Источник ${id} не найден`);
+    live.start(id);
+    return c.json({ ok: true, source_id: id, status: live.getStatus().camera_status });
+  });
+
+  v1.post("/sources/:id/stop", (c) => {
+    const id = Number(c.req.param("id"));
+    live.stop();
+    return c.json({ ok: true, source_id: id, status: "stopped" });
+  });
+
+  v1.get("/sources/:id/stream", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!(id in config.cameraUrls)) throw new ApiError(404, `Источник ${id} не найден`);
+    return mjpegResponse(
+      () => ({ jpeg: live.getJpeg(), seq: live.getSeq() }),
+      config.settings.streamMaxFps,
+      c.req.raw.signal,
+    );
+  });
+
+  // ---------- videos ----------
+  v1.get("/videos", (c) => {
+    const items = db.listVideos();
+    return c.json({ items, total: items.length });
+  });
+
+  v1.post("/videos", async (c) => {
+    const body = await c.req.parseBody();
+    const file = body.file;
+    if (!(file instanceof File) || !file.name) throw new ApiError(400, "Нет имени файла");
+    const ext = extname(file.name).toLowerCase() || ".mp4";
+    if (!VIDEO_EXTENSIONS.has(ext)) {
+      throw new ApiError(400, `Формат ${ext} не поддерживается`);
+    }
+    const id = newId("vid_");
+    const buf = Buffer.from(await file.arrayBuffer());
+    const key = `videos/${id}${ext}`;
+    blob.putBytes(key, buf);
+    const sha = createHash("sha256").update(buf).digest("hex");
+    const camera = c.req.query("camera_id");
+    const meta = await probeVideo(blob.path(key));
+    await makeThumbnail(blob.path(key), blob.path(`thumbnails/${id}.jpg`));
+    return c.json(
+      db.insertVideo({
+        id,
+        camera_id: camera ? Number(camera) : null,
+        filename: file.name,
+        path_key: key,
+        sha256: sha,
+        duration_ms: meta.duration_ms,
+        width: meta.width,
+        height: meta.height,
+        fps: meta.fps,
+        size_bytes: buf.length,
+        status: "imported",
+      }),
+    );
+  });
+
+  v1.get("/videos/:id", (c) => {
+    const row = db.getVideo(c.req.param("id"));
+    if (!row) throw new ApiError(404, "Видео не найдено");
+    return c.json(row);
+  });
+
+  v1.get("/videos/:id/file", (c) => {
+    const row = db.getVideo(c.req.param("id"));
+    if (!row) throw new ApiError(404, "Видео не найдено");
+    const path = blob.path(row.path_key as string);
+    if (!existsSync(path)) throw new ApiError(404, "Файл отсутствует на диске");
+    const mime = videoMime(row.filename as string);
+    const range = c.req.header("range");
+    if (range) {
+      const ranged = rangeResponse(path, mime, range);
+      if (ranged) return ranged;
+    }
+    return fileResponse(path, mime, row.filename as string);
+  });
+
+  v1.get("/videos/:id/thumbnail", (c) => {
+    const path = blob.path(`thumbnails/${c.req.param("id")}.jpg`);
+    if (!existsSync(path)) throw new ApiError(404, "Нет миниатюры");
+    return fileResponse(path, "image/jpeg");
+  });
+
+  v1.post("/videos/:id/analyze", (c) => {
+    const id = c.req.param("id");
+    if (!db.getVideo(id)) throw new ApiError(404, "Видео не найдено");
+    const job = jobs.enqueue("analyze_video", { video_id: id });
+    db.updateVideo(id, { status: "analyzing" });
+    return c.json({ job, video_id: id });
+  });
+
+  v1.get("/videos/:id/poses", (c) => {
+    const id = c.req.param("id");
+    const from = Number(c.req.query("from_ms") ?? 0);
+    const to = Number(c.req.query("to_ms") ?? 1e12);
+    const path = blob.path(`poses/${id}.jsonl`);
+    if (!existsSync(path)) {
+      return c.json({ items: [], total: 0, message: "Позы ещё не рассчитаны — запустите анализ" });
+    }
+    const items: Row[] = [];
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const rec = JSON.parse(line) as Row;
+        const t = Number(rec.t_ms ?? 0);
+        if (t >= from && t <= to) items.push(rec);
+      } catch {
+        /* пропускаем битую строку */
+      }
+    }
+    return c.json({ items, total: items.length });
+  });
+
+  v1.delete("/videos/:id", (c) => {
+    const id = c.req.param("id");
+    const row = db.getVideo(id);
+    if (!row) throw new ApiError(404, "Видео не найдено");
+    try {
+      db.deleteVideo(id);
+    } catch (err) {
+      throw new ApiError(409, err instanceof Error ? err.message : String(err));
+    }
+    blob.delete(row.path_key as string);
+    blob.delete(`poses/${id}.jsonl`);
+    blob.delete(`thumbnails/${id}.jpg`);
+    return c.json({ ok: true });
+  });
+
+  // ---------- annotations ----------
+  v1.get("/videos/:id/annotations", (c) => {
+    const items = db.listAnnotations(c.req.param("id"));
+    return c.json({ items, total: items.length });
+  });
+
+  v1.post("/videos/:id/annotations", async (c) => {
+    const videoId = c.req.param("id");
+    const body = (await c.req.json()) as Row;
+    if (body.video_id !== videoId) throw new ApiError(400, "video_id в пути и теле не совпадают");
+    if (Number(body.end_ms) <= Number(body.start_ms)) {
+      throw new ApiError(400, "end_ms должен быть больше start_ms");
+    }
+    if (!db.getVideo(videoId)) throw new ApiError(404, "Видео не найдено");
+    return c.json(db.insertAnnotation({ ...body, video_id: videoId }));
+  });
+
+  v1.patch("/annotations/:id", async (c) => {
+    const id = c.req.param("id");
+    const body = (await c.req.json()) as Row;
+    const fields: Row = Object.fromEntries(
+      Object.entries(body).filter(([, v]) => v !== null && v !== undefined),
+    );
+    if ("start_ms" in fields || "end_ms" in fields) {
+      const cur = db.getAnnotation(id);
+      if (!cur) throw new ApiError(404, "Аннотация не найдена");
+      const start = Number(fields.start_ms ?? cur.start_ms);
+      const end = Number(fields.end_ms ?? cur.end_ms);
+      if (end <= start) throw new ApiError(400, "end_ms должен быть больше start_ms");
+    }
+    const row = db.updateAnnotation(id, fields);
+    if (!row) throw new ApiError(404, "Аннотация не найдена");
+    return c.json(row);
+  });
+
+  v1.delete("/annotations/:id", (c) => {
+    if (!db.deleteAnnotation(c.req.param("id"))) {
+      throw new ApiError(404, "Аннотация не найдена");
+    }
+    return c.json({ ok: true });
+  });
+
+  v1.get("/annotations/:id/history", (c) => {
+    const items = db.rows(
+      "SELECT * FROM annotation_history WHERE annotation_id=? ORDER BY at",
+      c.req.param("id"),
+    );
+    return c.json({ items, total: items.length });
+  });
+
+  // ---------- classes ----------
+  v1.get("/classes", (c) => {
+    const items = db.listClasses().map((r) => ({
+      id: r.id,
+      key: r.key,
+      name_ru: r.name_ru,
+      color: r.color,
+      parent_id: r.parent_id ?? null,
+      sort: r.sort,
+      archived: Boolean(r.archived),
+    }));
+    return c.json(items);
+  });
+
+  // ---------- models ----------
+  v1.get("/models", (c) => {
+    const items = db.listModels();
+    return c.json({ items, total: items.length });
+  });
+
+  v1.get("/models/:id", (c) => {
+    const row = db.getModel(c.req.param("id"));
+    if (!row) throw new ApiError(404, "Модель не найдена");
+    return c.json(row);
+  });
+
+  v1.post("/models/register", async (c) => {
+    const body = (await c.req.json()) as Row;
+    if (!body.id || !body.name || !body.task) {
+      throw new ApiError(422, "Нужны поля id, name, task");
+    }
+    return c.json(db.upsertModel(body));
+  });
+
+  // ---------- datasets ----------
+  v1.get("/datasets", (c) => {
+    const items = db.listDatasets();
+    return c.json({ items, total: items.length });
+  });
+
+  v1.post("/datasets", async (c) => {
+    const body = (await c.req.json()) as Row;
+    const ds = db.insertDataset({
+      name: body.name,
+      task: body.task ?? "action_recognition",
+    });
+    let ids = (body.annotation_ids as string[]) ?? [];
+    if (ids.length === 0) ids = db.listAnnotations().map((a) => a.id as string);
+    const valRatio = Number(body.val_ratio ?? 0.2);
+    const nVal = ids.length > 1 ? Math.max(1, Math.floor(ids.length * valRatio)) : 0;
+    ids.forEach((aid, index) => {
+      if (!db.getAnnotation(aid)) return;
+      db.addDatasetItem(ds.id as string, aid, index < nVal ? "val" : "train");
+    });
+    const items = db.listDatasetItems(ds.id as string);
+    const stats = {
+      n_items: items.length,
+      train: items.filter((x) => x.split === "train").length,
+      val: items.filter((x) => x.split === "val").length,
+    };
+    db.run("UPDATE datasets SET stats_json=? WHERE id=?", JSON.stringify(stats), ds.id);
+    return c.json(db.getDataset(ds.id as string));
+  });
+
+  v1.get("/datasets/:id", (c) => {
+    const ds = db.getDataset(c.req.param("id"));
+    if (!ds) throw new ApiError(404, "Датасет не найден");
+    return c.json({ ...ds, items: db.listDatasetItems(ds.id as string) });
+  });
+
+  // ---------- experiments ----------
+  v1.get("/experiments", (c) => {
+    const items = db.listExperiments();
+    return c.json({ items, total: items.length });
+  });
+
+  v1.post("/experiments", async (c) => {
+    const body = (await c.req.json()) as Row;
+    if (!db.getDataset(body.dataset_id as string)) {
+      throw new ApiError(404, "Датасет не найден");
+    }
+    const algorithm = (body.algorithm as string) ?? "logistic_regression";
+    const exp = db.insertExperiment({
+      dataset_id: body.dataset_id,
+      base_model_id: body.base_model_id ?? "mediapipe-pose-lite",
+      algorithm,
+      status: "queued",
+      params_json: JSON.stringify({ algorithm }),
+    });
+    const job = jobs.enqueue("train_baseline", { experiment_id: exp.id });
+    return c.json({ experiment: exp, job });
+  });
+
+  v1.get("/experiments/:id", (c) => {
+    const row = db.getExperiment(c.req.param("id"));
+    if (!row) throw new ApiError(404, "Эксперимент не найден");
+    return c.json(row);
+  });
+
+  // ---------- analytics / events / zones ----------
+  v1.get("/analytics/summary", (c) => {
+    const events = db.listEvents();
+    const byStatus: Record<string, number> = {};
+    for (const e of events) {
+      const s = e.status as string;
+      byStatus[s] = (byStatus[s] ?? 0) + 1;
+    }
+    return c.json({
+      videos: db.listVideos().length,
+      annotations: db.listAnnotations().length,
+      events: events.length,
+      events_by_status: byStatus,
+      message: "Локальная аналитика. POS-сопоставление — при импорте чеков.",
+    });
+  });
+
+  v1.get("/events", (c) => {
+    const items = db.listEvents(c.req.query("video_id"));
+    return c.json({ items, total: items.length });
+  });
+
+  v1.get("/zones", (c) => {
+    const raw = c.req.query("camera_id");
+    const items = db.listZones(raw ? Number(raw) : undefined);
+    return c.json({ items, total: items.length });
+  });
+
+  v1.put("/zones", async (c) => {
+    const body = (await c.req.json()) as Row;
+    return c.json(
+      db.upsertZone({
+        id: body.id ?? null,
+        camera_id: body.camera_id,
+        name: body.name,
+        purpose: body.purpose ?? null,
+        polygon_json: JSON.stringify(body.polygon ?? []),
+      }),
+    );
+  });
+
+  // ---------- jobs ----------
+  v1.get("/jobs", (c) => {
+    const items = db.listJobs();
+    return c.json({ items, total: items.length });
+  });
+
+  v1.get("/jobs/:id", (c) => {
+    const row = db.getJob(c.req.param("id"));
+    if (!row) throw new ApiError(404, "Задание не найдено");
+    return c.json(row);
+  });
+
+  // ---------- settings ----------
+  v1.get("/settings", (c) => c.json(settingsPayload(config.settings)));
+
+  v1.patch("/settings", async (c) => {
+    const body = (await c.req.json()) as Record<string, unknown>;
+    const s = config.settings;
+    const checkRange = (key: keyof typeof SETTING_RANGES, value: unknown): number => {
+      const range = SETTING_RANGES[key];
+      const num = Number(value);
+      if (!Number.isFinite(num) || num < range.min || num > range.max) {
+        throw new ApiError(
+          422,
+          `${key}: допустимо ${range.min}–${range.max}, получено ${String(value)}`,
+        );
+      }
+      return num;
+    };
+
+    const next = { ...s };
+    if (body.analysis_fps !== undefined) {
+      next.analysisFps = checkRange("analysis_fps", body.analysis_fps);
+    }
+    if (body.stream_jpeg_quality !== undefined) {
+      next.streamJpegQuality = Math.round(
+        checkRange("stream_jpeg_quality", body.stream_jpeg_quality),
+      );
+    }
+    if (body.process_width !== undefined) {
+      next.processWidth = Math.round(checkRange("process_width", body.process_width));
+    }
+    if (body.process_height !== undefined) {
+      next.processHeight = Math.round(checkRange("process_height", body.process_height));
+    }
+    if (body.stream_max_fps !== undefined) {
+      next.streamMaxFps = checkRange("stream_max_fps", body.stream_max_fps);
+    }
+    const overlay = toBool(body.pose_overlay);
+    if (overlay !== undefined) next.poseOverlay = overlay;
+    const points = toBool(body.show_points);
+    if (points !== undefined) next.showPoints = points;
+
+    if (!validAspect(next.processWidth, next.processHeight)) {
+      throw new ApiError(
+        422,
+        `Соотношение сторон кадра должно быть в пределах 4:3 … 21:9 (сейчас ${next.processWidth}×${next.processHeight})`,
+      );
+    }
+
+    config.settings = next;
+    live.applySettings();
+
+    const persisted: Record<string, unknown> = {};
+    for (const [apiKey, value] of Object.entries(body)) {
+      if (value !== undefined) persisted[apiKey] = String(value);
+    }
+    if (Object.keys(persisted).length > 0) db.setSettings(persisted);
+    return c.json(settingsPayload(config.settings));
+  });
+
+  return v1;
+}
+

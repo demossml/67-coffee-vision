@@ -1,0 +1,96 @@
+/** Конфигурация Engine (TypeScript): env + runtime-настройки. */
+import { DEFAULTS, SETTING_RANGES } from "@67coffee/shared";
+
+function envInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function envFloat(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const n = Number.parseFloat(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function envBool(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  return ["1", "true", "yes", "on"].includes(raw.toLowerCase());
+}
+
+export interface RuntimeSettings {
+  analysisFps: number;
+  streamJpegQuality: number;
+  processWidth: number;
+  processHeight: number;
+  streamMaxFps: number;
+  poseOverlay: boolean;
+  showPoints: boolean;
+}
+
+export class Config {
+  readonly host = process.env.HOST ?? "127.0.0.1";
+  readonly port = envInt("PORT", 8000);
+  readonly modelPath = process.env.MODEL_PATH ?? "models/pose_landmarker_lite.task";
+  readonly numPoses = envInt("NUM_POSES", 2);
+  readonly minDetection = envFloat("MIN_POSE_DETECTION_CONFIDENCE", 0.5);
+  readonly minPresence = envFloat("MIN_POSE_PRESENCE_CONFIDENCE", 0.5);
+  readonly minTracking = envFloat("MIN_TRACKING_CONFIDENCE", 0.5);
+  readonly saveLandmarks = envBool("SAVE_LANDMARKS", true);
+  readonly landmarksFile = process.env.LANDMARKS_FILE ?? "data/landmarks/poses.jsonl";
+
+  readonly cameraUrls: Record<number, string> = {
+    1: process.env.CAMERA1_URL ?? "rtsp://127.0.0.1:8554/camera1",
+    2: process.env.CAMERA2_URL ?? "rtsp://127.0.0.1:8554/camera2",
+  };
+
+  settings: RuntimeSettings = {
+    analysisFps: envFloat("ANALYSIS_FPS", DEFAULTS.analysis_fps),
+    streamJpegQuality: envInt("STREAM_JPEG_QUALITY", DEFAULTS.stream_jpeg_quality),
+    processWidth: envInt("PROCESS_WIDTH", DEFAULTS.process_width),
+    processHeight: envInt("PROCESS_HEIGHT", DEFAULTS.process_height),
+    streamMaxFps: envFloat("STREAM_MAX_FPS", DEFAULTS.stream_max_fps),
+    poseOverlay: DEFAULTS.pose_overlay,
+    showPoints: DEFAULTS.show_points,
+  };
+
+  applyPersisted(values: Record<string, string>): void {
+    const set = (key: keyof RuntimeSettings, cast: (v: string) => number | boolean) => {
+      const raw = values[key as string];
+      if (raw === undefined) return;
+      const parsed = cast(raw);
+      if (typeof parsed === "number" && !Number.isFinite(parsed)) return;
+      (this.settings[key] as number | boolean) = parsed;
+    };
+    const clamp = (key: keyof typeof SETTING_RANGES, value: number) => {
+      const { min, max } = SETTING_RANGES[key];
+      return Math.min(max, Math.max(min, value));
+    };
+    if (values.analysis_fps !== undefined) {
+      this.settings.analysisFps = clamp("analysis_fps", Number(values.analysis_fps));
+    }
+    if (values.stream_jpeg_quality !== undefined) {
+      this.settings.streamJpegQuality = Math.round(
+        clamp("stream_jpeg_quality", Number(values.stream_jpeg_quality)),
+      );
+    }
+    if (values.process_width !== undefined) {
+      this.settings.processWidth = Math.round(
+        clamp("process_width", Number(values.process_width)),
+      );
+    }
+    if (values.process_height !== undefined) {
+      this.settings.processHeight = Math.round(
+        clamp("process_height", Number(values.process_height)),
+      );
+    }
+    if (values.stream_max_fps !== undefined) {
+      this.settings.streamMaxFps = clamp("stream_max_fps", Number(values.stream_max_fps));
+    }
+    set("poseOverlay", (v) => ["1", "true", "yes", "on"].includes(v.toLowerCase()));
+    set("showPoints", (v) => ["1", "true", "yes", "on"].includes(v.toLowerCase()));
+  }
+}
