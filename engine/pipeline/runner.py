@@ -7,11 +7,10 @@ from datetime import datetime, timezone
 
 import cv2
 
-from .camera import Camera
-from .pose_detector import PoseDetector, draw_pose
-from .telemetry import cpu_load, memory_mb
+from engine.sources.camera import Camera
+from engine.pipeline.overlay import PoseDetector, draw_pose
+from engine.telemetry import cpu_load, memory_mb
 
-JPEG_QUALITY = 80
 # Сколько ждать завершения фонового потока при остановке, секунд.
 STOP_JOIN_TIMEOUT = 5.0
 
@@ -28,6 +27,9 @@ class VideoProcessor:
         self.running = False
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        # Runtime-настройки (FPS, разрешение, качество JPEG) читаются из
+        # фонового потока и меняются из API — нужен замок.
+        self._settings_lock = threading.Lock()
         # Управляющие вызовы (start/stop/switch_camera) сериализуются между собой.
         # Захват камеры трогает ТОЛЬКО фоновый поток: освобождение cv2.VideoCapture
         # из другого потока во время read() приводит к SIGSEGV.
@@ -94,6 +96,36 @@ class VideoProcessor:
         # когда текущий read() вернётся.
         self.camera_id = camera_id
 
+    def update_runtime_settings(self, **values) -> None:
+        """Применяет настройки на лету: цикл читает их из self.settings.
+
+        Перезапуск потока камеры не нужен — значения подхватываются на
+        следующем кадре/итерации. Захват камеры не трогаем.
+        """
+        with self._settings_lock:
+            for key, value in values.items():
+                if hasattr(self.settings, key):
+                    setattr(self.settings, key, value)
+
+    def _analysis_interval(self) -> float:
+        with self._settings_lock:
+            fps = self.settings.analysis_fps
+        return 1.0 / fps if fps > 0 else 0.5
+
+    def _analysis_threshold(self) -> float:
+        """Порог троттлинга с допуском на дрожание таймера источника.
+
+        Жёсткое `>= interval` при FPS камеры, близком к целевому, отбрасывает
+        каждый второй кадр (5 кадр/с вместо 10). Допуск в полкадра источника
+        не даёт proc_fps падать вдвое; при target >= FPS камеры обрабатываются
+        все кадры.
+        """
+        interval = self._analysis_interval()
+        src = self.src_fps
+        if src > 0:
+            return max(0.0, interval - 0.5 / src)
+        return interval
+
     def close(self) -> None:
         self.stop()
         if self._thread is not None and self._thread.is_alive():
@@ -105,9 +137,9 @@ class VideoProcessor:
     # ---- цикл ---------------------------------------------------------------
 
     def _loop(self) -> None:
-        interval = 1.0 / self.settings.analysis_fps
         try:
             while self.running:
+                interval = self._analysis_interval()
                 url = self.settings.camera_urls.get(self.camera_id)
                 if url is None:
                     self.camera_status = f"no url for camera {self.camera_id}"
@@ -147,31 +179,31 @@ class VideoProcessor:
                     time.sleep(2)
                     continue
 
-            now = time.time()
-            self._src_n += 1
-            if now - self._src_win_t >= 1.0:
-                self.src_fps = self._src_n / (now - self._src_win_t)
-                self._src_win_t = now
-                self._src_n = 0
+                now = time.time()
+                self._src_n += 1
+                if now - self._src_win_t >= 1.0:
+                    self.src_fps = self._src_n / (now - self._src_win_t)
+                    self._src_win_t = now
+                    self._src_n = 0
 
-            # троттлинг инференса до analysis_fps
-            if now - self._last_proc >= interval:
-                try:
-                    self._process(frame, interval)
-                    self._last_proc = now
-                    self._proc_n += 1
-                    if now - self._proc_win_t >= 1.0:
-                        self.proc_fps = self._proc_n / (now - self._proc_win_t)
-                        self._proc_win_t = now
-                        self._proc_n = 0
-                    self.memory_mb = memory_mb()
-                    self.load = cpu_load()
-                    self.error = None
-                except Exception as exc:  # не роняем цикл
-                    self.error = str(exc)
-                    self.model_status = f"error: {exc}"
-            else:
-                time.sleep(0.05)
+                # троттлинг инференса до analysis_fps (с допуском на дрожание)
+                if now - self._last_proc >= self._analysis_threshold():
+                    try:
+                        self._process(frame, interval)
+                        self._last_proc = now
+                        self._proc_n += 1
+                        if now - self._proc_win_t >= 1.0:
+                            self.proc_fps = self._proc_n / (now - self._proc_win_t)
+                            self._proc_win_t = now
+                            self._proc_n = 0
+                        self.memory_mb = memory_mb()
+                        self.load = cpu_load()
+                        self.error = None
+                    except Exception as exc:  # не роняем цикл
+                        self.error = str(exc)
+                        self.model_status = f"error: {exc}"
+                else:
+                    time.sleep(0.05)
         finally:
             if self.camera is not None:
                 self.camera.release()
@@ -179,7 +211,12 @@ class VideoProcessor:
             self.camera_status = "stopped"
 
     def _process(self, frame, interval: float) -> None:
-        w, h = self.settings.process_width, self.settings.process_height
+        with self._settings_lock:
+            w = self.settings.process_width
+            h = self.settings.process_height
+            jpeg_quality = self.settings.stream_jpeg_quality
+            pose_overlay = self.settings.pose_overlay
+            show_points = self.settings.show_points
         t0 = time.time()
         small = cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
         rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
@@ -190,14 +227,14 @@ class VideoProcessor:
         count = 0
         if result.pose_landmarks:
             count = len(result.pose_landmarks)
-            if self.settings.pose_overlay:
+            if pose_overlay:
                 for lm in result.pose_landmarks:
-                    draw_pose(out, lm, w, h, show_points=self.settings.show_points)
+                    draw_pose(out, lm, w, h, show_points=show_points)
             if self.settings.save_landmarks:
                 self._save_landmarks(result, count)
         self.people_count = count
 
-        ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+        ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality])
         if ok:
             with self._lock:
                 self.latest_jpeg = buf.tobytes()

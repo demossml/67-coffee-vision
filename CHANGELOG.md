@@ -1,13 +1,30 @@
 # Changelog
 
-## 0.1.0 — 2026-12-08
+## 0.3.1 — настройки видео и анализа из Studio
 
-Первый рабочий прототип.
+- Runtime-настройки: `analysis_fps`, `process_width/height`, `stream_jpeg_quality`, `stream_max_fps`
+- API: `GET/PATCH /api/v1/settings` с валидацией диапазонов и соотношения сторон
+- Применение на лету (без перезапуска Engine и переподключения камеры)
+- Персистентность в SQLite (`app_settings`), применяется при старте
+- Новые значения по умолчанию: 8 FPS, JPEG 85, 640×360, стрим 15 FPS
+- Троттлинг анализа с допуском на дрожание таймера: proc_fps больше не падает вдвое
+- MJPEG-стрим: ограничение частоты отдачи и корректное завершение при отключении клиента
 
-- RTSP-захват камер через go2rtc (camera1/camera2).
-- MediaPipe Pose Landmarker Lite (33 точки, до 2 человек, confidence 0.5).
-- Локальное веб-приложение FastAPI + MJPEG на 127.0.0.1:8000.
-- Выбор камеры, Start/Stop, переключатели скелета и точек.
-- Метрики: число людей, FPS, время инференса, память, загрузка CPU.
-- Экспериментальные координаты поз в JSONL.
-- Документация, скрипты, тесты, AGENTS.md.
+## 0.3.0 — локальный продукт (этапы 3–6 без Cloudflare)
+
+- SQLite MetaStore: videos, annotations (+ history), classes, models, datasets, experiments, events, zones, jobs
+- BlobStore на диске: videos, poses, thumbnails, models
+- Загрузка видео, миниатюры, офлайн-анализ поз (реальные t_ms)
+- Annotation API + UI (интервалы, классы, удаление)
+- Датасеты из разметки, baseline-обучение (sklearn LogisticRegression)
+- Job runner: analyze_video, train_baseline
+- Analytics summary, zones API
+- Studio обновлён под реальные данные
+- Режим: только localhost / LAN-настройка пользователя; Cloudflare не используется
+
+## 0.2.0 — Этап 2
+
+- Фикс бага `_loop` (обработка вне while)
+- engine/ + Studio TypeScript каркас, API v1 health/sources/classes
+
+## 0.1.0 — исходный прототип

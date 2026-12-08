@@ -1,0 +1,226 @@
+/** Клиент API v1 — локальный режим */
+
+export type SystemStatus = {
+  camera_status: string;
+  model_status: string;
+  running: boolean;
+  people: number;
+  src_fps: number;
+  proc_fps: number;
+  inference_ms: number;
+  memory_mb: number;
+  load: number;
+  host: string;
+  port: number;
+  pose_overlay: boolean;
+  show_points: boolean;
+  error?: string | null;
+};
+
+export type Source = {
+  id: number;
+  name: string;
+  kind: string;
+  enabled: boolean;
+  status: string;
+  uri_ref: string;
+};
+
+export type ActionClass = {
+  id: string;
+  key: string;
+  name_ru: string;
+  color: string;
+  parent_id?: string | null;
+  sort: number;
+  archived: boolean;
+};
+
+export type Video = {
+  id: string;
+  filename: string;
+  path_key: string;
+  duration_ms?: number | null;
+  width?: number | null;
+  height?: number | null;
+  fps?: number | null;
+  size_bytes?: number | null;
+  status: string;
+  camera_id?: number | null;
+  imported_at: string;
+  error?: string | null;
+};
+
+export type Annotation = {
+  id: string;
+  video_id: string;
+  class_id: string;
+  start_ms: number;
+  end_ms: number;
+  track_id?: string | null;
+  source: string;
+  status: string;
+  confidence?: number | null;
+  created_at: string;
+};
+
+export type Dataset = {
+  id: string;
+  name: string;
+  task: string;
+  created_at: string;
+  stats_json?: string | null;
+};
+
+export type Experiment = {
+  id: string;
+  dataset_id?: string | null;
+  algorithm?: string | null;
+  status: string;
+  metrics_json?: string | null;
+  result_model_id?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+};
+
+export type Job = {
+  id: string;
+  kind: string;
+  status: string;
+  progress: number;
+  message?: string | null;
+};
+
+export type RuntimeSettings = {
+  analysis_fps: number;
+  process_width: number;
+  process_height: number;
+  stream_jpeg_quality: number;
+  stream_max_fps: number;
+  pose_overlay: boolean;
+  show_points: boolean;
+  limits: {
+    analysis_fps: [number, number];
+    process_width: [number, number];
+    process_height: [number, number];
+    stream_jpeg_quality: [number, number];
+    stream_max_fps: [number, number];
+  };
+};
+
+export type RuntimeSettingsPatch = Partial<{
+  analysis_fps: number;
+  process_width: number;
+  process_height: number;
+  stream_jpeg_quality: number;
+  stream_max_fps: number;
+  pose_overlay: boolean;
+  show_points: boolean;
+}>;
+
+let apiBase = "";
+
+export async function loadConfig(): Promise<void> {
+  try {
+    const r = await fetch("/config.json");
+    if (r.ok) {
+      const j = await r.json();
+      if (typeof j.apiBase === "string") apiBase = j.apiBase.replace(/\/$/, "");
+    }
+  } catch {
+    /* same-origin */
+  }
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(`${apiBase}${path}`, {
+    headers: { Accept: "application/json", ...(init?.headers || {}) },
+    ...init,
+  });
+  if (!r.ok) {
+    let msg = r.statusText;
+    try {
+      const j = await r.json();
+      msg = j?.error?.message || j?.detail || msg;
+      if (typeof msg === "object") msg = JSON.stringify(msg);
+    } catch {
+      /* ignore */
+    }
+    throw new Error(String(msg) || `HTTP ${r.status}`);
+  }
+  return r.json() as Promise<T>;
+}
+
+export const api = {
+  health: () =>
+    req<{ status: string; version: string; product: string }>("/api/v1/health"),
+  system: () => req<SystemStatus>("/api/v1/system"),
+  sources: () => req<Source[]>("/api/v1/sources"),
+  startSource: (id: number) =>
+    req<{ ok: boolean }>(`/api/v1/sources/${id}/start`, { method: "POST" }),
+  stopSource: (id: number) =>
+    req<{ ok: boolean }>(`/api/v1/sources/${id}/stop`, { method: "POST" }),
+  classes: () => req<ActionClass[]>("/api/v1/classes"),
+  models: () => req<{ items: any[]; total: number }>("/api/v1/models"),
+  videos: () => req<{ items: Video[]; total: number }>("/api/v1/videos"),
+  getVideo: (id: string) => req<Video>(`/api/v1/videos/${id}`),
+  uploadVideo: async (file: File, cameraId?: number) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const q = cameraId != null ? `?camera_id=${cameraId}` : "";
+    const r = await fetch(`${apiBase}/api/v1/videos${q}`, { method: "POST", body: fd });
+    if (!r.ok) throw new Error(await r.text());
+    return r.json() as Promise<Video>;
+  },
+  analyzeVideo: (id: string) =>
+    req<{ job: Job }>(`/api/v1/videos/${id}/analyze`, { method: "POST" }),
+  deleteVideo: (id: string) =>
+    req<{ ok: boolean }>(`/api/v1/videos/${id}`, { method: "DELETE" }),
+  videoFileUrl: (id: string) => `${apiBase}/api/v1/videos/${id}/file`,
+  videoThumbUrl: (id: string) => `${apiBase}/api/v1/videos/${id}/thumbnail`,
+  poses: (id: string) =>
+    req<{ items: any[]; total: number }>(`/api/v1/videos/${id}/poses`),
+  annotations: (videoId: string) =>
+    req<{ items: Annotation[]; total: number }>(`/api/v1/videos/${videoId}/annotations`),
+  createAnnotation: (videoId: string, body: Omit<Annotation, "id" | "created_at"> & { class_id: string }) =>
+    req<Annotation>(`/api/v1/videos/${videoId}/annotations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteAnnotation: (id: string) =>
+    req<{ ok: boolean }>(`/api/v1/annotations/${id}`, { method: "DELETE" }),
+  datasets: () => req<{ items: Dataset[]; total: number }>("/api/v1/datasets"),
+  createDataset: (body: { name: string; annotation_ids?: string[]; val_ratio?: number }) =>
+    req<Dataset>("/api/v1/datasets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  getDataset: (id: string) => req<Dataset & { items: any[] }>(`/api/v1/datasets/${id}`),
+  experiments: () => req<{ items: Experiment[]; total: number }>("/api/v1/experiments"),
+  createExperiment: (body: { dataset_id: string; algorithm?: string }) =>
+    req<{ experiment: Experiment; job: Job }>("/api/v1/experiments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  getExperiment: (id: string) => req<Experiment>(`/api/v1/experiments/${id}`),
+  analytics: () =>
+    req<{ videos: number; annotations: number; events: number; message?: string }>(
+      "/api/v1/analytics/summary"
+    ),
+  jobs: () => req<{ items: Job[]; total: number }>("/api/v1/jobs"),
+  zones: (cameraId?: number) =>
+    req<{ items: any[]; total: number }>(
+      cameraId != null ? `/api/v1/zones?camera_id=${cameraId}` : "/api/v1/zones"
+    ),
+  patchSettings: (body: RuntimeSettingsPatch) =>
+    req<RuntimeSettings>("/api/v1/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  settings: () => req<RuntimeSettings>("/api/v1/settings"),
+  streamUrl: (sourceId: number) => `${apiBase}/api/v1/sources/${sourceId}/stream`,
+};

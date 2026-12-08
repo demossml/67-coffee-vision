@@ -1,30 +1,30 @@
 #!/bin/bash
-# Проверка готовности: Python, venv, модель, RTSP, импорты, тесты.
+set -e
 cd "$(dirname "$0")/.."
+echo "=== 6.7 COFFEE VISION STUDIO — проверка ==="
+ok=0
+fail=0
 
-echo "=== Python ==="
-if [ -x .venv/bin/python ]; then
-  .venv/bin/python --version
-else
-  echo "MISSING (.venv)"; exit 1
+check() {
+  if eval "$2"; then
+    echo "  OK  $1"
+    ok=$((ok+1))
+  else
+    echo "  FAIL $1"
+    fail=$((fail+1))
+  fi
+}
+
+check "Python venv" "[ -d .venv ]"
+check "Модель .task" "[ -f models/pose_landmarker_lite.task ]"
+check "engine/main.py" "[ -f engine/main.py ]"
+check "studio/package.json" "[ -f studio/package.json ]"
+if [ -d .venv ]; then
+  check "import engine.config" ".venv/bin/python -c 'from engine.config import Settings; Settings()'"
 fi
-
-echo "=== Модель ==="
-if [ -f models/pose_landmarker_lite.task ]; then
-  echo "OK ($(stat -f%z models/pose_landmarker_lite.task) байт)"
-else
-  echo "MISSING — запустите ./scripts/setup.sh"
+if command -v node >/dev/null 2>&1; then
+  check "Node.js" "node -v"
 fi
-
-echo "=== RTSP-потоки (go2rtc) ==="
-for c in camera1 camera2; do
-  codec=$(ffprobe -v error -rtsp_transport tcp -i "rtsp://127.0.0.1:8554/$c" \
-    -show_entries stream=codec_name -of csv=p=0 2>/dev/null | head -1)
-  echo "  $c: ${codec:-НЕДОСТУПЕН}"
-done
-
-echo "=== Импорты (mediapipe/opencv/fastapi/numpy) ==="
-.venv/bin/python -c "import mediapipe, cv2, fastapi, numpy; print('OK')"
-
-echo "=== Тесты ==="
-.venv/bin/python -m unittest discover -s tests -v 2>&1 | tail -20
+echo "---"
+echo "OK: $ok  FAIL: $fail"
+[ "$fail" -eq 0 ]

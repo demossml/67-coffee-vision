@@ -1,20 +1,23 @@
-# Python
 .venv/
 __pycache__/
-*.pyc
-*.pyo
-
-# Модель (бинарник, не в Git — скачивается setup.sh)
-models/*.task
-
-# Данные (координаты поз, разметка)
-data/landmarks/*.jsonl
-data/annotations/*
-!data/annotations/.gitkeep
-
-# Секреты
-.env
-
-# Служебные
+*.py[cod]
 .app.pid
+.env
+models/*.task
+data/landmarks/*
+!data/landmarks/.gitkeep
+data/videos/*
+data/poses/*
+data/thumbnails/*
+data/datasets/*
+data/models/*
+data/exports/*
+studio/node_modules/
+studio/dist/
+*.log
 .DS_Store
+.pytest_cache/
+data/studio.db
+data/*.db-wal
+data/*.db-shm
+studio/tsconfig.tsbuildinfo
