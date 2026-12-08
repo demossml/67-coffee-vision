@@ -1,0 +1,20 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Модель (бинарник, не в Git — скачивается setup.sh)
+models/*.task
+
+# Данные (координаты поз, разметка)
+data/landmarks/*.jsonl
+data/annotations/*
+!data/annotations/.gitkeep
+
+# Секреты
+.env
+
+# Служебные
+.app.pid
+.DS_Store
