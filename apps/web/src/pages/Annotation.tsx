@@ -19,8 +19,8 @@ export default function Annotation() {
   const classes = useQuery({ queryKey: ["classes"], queryFn: api.classes });
 
   const [videoId, setVideoId] = useState(params.get("video") || "");
-  const [startMs, setStartMs] = useState(80000);
-  const [endMs, setEndMs] = useState(95000);
+  const [startMs, setStartMs] = useState(() => Number(params.get("start")) || 80000);
+  const [endMs, setEndMs] = useState(() => Number(params.get("end")) || 95000);
   const [classId, setClassId] = useState("");
   const [err, setErr] = useState<string | null>(null);
 

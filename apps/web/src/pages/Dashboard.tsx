@@ -10,11 +10,48 @@ export default function Dashboard() {
   const videos = useQuery({ queryKey: ["videos"], queryFn: api.videos });
   const analytics = useQuery({ queryKey: ["analytics"], queryFn: api.analytics });
   const experiments = useQuery({ queryKey: ["experiments"], queryFn: api.experiments });
+  const jobs = useQuery({ queryKey: ["jobs"], queryFn: api.jobs, refetchInterval: 5000 });
+
+  const issues: { label: string; to: string }[] = [];
+  if (system.data && system.data.camera_status !== "connected") {
+    issues.push({ label: `Камера: ${system.data.camera_status}`, to: "/live" });
+  }
+  const failedJobs = (jobs.data?.items ?? []).filter((j) => j.status === "error");
+  if (failedJobs.length) {
+    issues.push({ label: `Заданий с ошибкой: ${failedJobs.length}`, to: "/analytics" });
+  }
+  const errorVideos = (videos.data?.items ?? []).filter((v) => v.status === "error");
+  if (errorVideos.length) {
+    issues.push({ label: `Видео с ошибкой анализа: ${errorVideos.length}`, to: "/library" });
+  }
+  const errorExperiments = (experiments.data?.items ?? []).filter((e) => e.status === "error");
+  if (errorExperiments.length) {
+    issues.push({ label: `Экспериментов с ошибкой: ${errorExperiments.length}`, to: "/training" });
+  }
 
   return (
     <div>
       <PageHeader title="Dashboard" subtitle="Локальный Vision Engine · без Cloudflare" />
       {system.isError && <ErrorBox message={(system.error as Error).message} />}
+
+      <Card title="Требует внимания" className="mb-4">
+        {issues.length === 0 ? (
+          <p className="text-sm text-ink-muted">
+            По доступным данным проблем нет: ошибок заданий и экспериментов не зафиксировано,
+            камера в рабочем статусе.
+          </p>
+        ) : (
+          <ul className="space-y-1.5">
+            {issues.map((issue) => (
+              <li key={issue.label} className="text-sm">
+                <Link className="text-brand hover:underline" to={issue.to}>
+                  {issue.label} →
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         <Card title="Vision Engine">

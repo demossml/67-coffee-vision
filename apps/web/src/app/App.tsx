@@ -9,6 +9,8 @@ import {
   GraduationCap,
   BarChart3,
   LineChart,
+  Sparkles,
+  Activity,
   Settings as SettingsIcon,
   Menu,
   X,
@@ -27,11 +29,14 @@ import Models from "@/pages/Models";
 import Training from "@/pages/Training";
 import Evaluation from "@/pages/Evaluation";
 import Analytics from "@/pages/Analytics";
+import Assistant from "@/pages/Assistant";
+import Events from "@/pages/Events";
 import SettingsPage from "@/pages/Settings";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
   { to: "/live", label: "Live", icon: Video },
+  { to: "/events", label: "События", icon: Activity },
   { to: "/library", label: "Библиотека", icon: Library },
   { to: "/annotation", label: "Разметка", icon: PenTool },
   { to: "/datasets", label: "Датасеты", icon: Database },
@@ -39,6 +44,7 @@ const NAV = [
   { to: "/training", label: "Обучение", icon: GraduationCap },
   { to: "/evaluation", label: "Оценка", icon: BarChart3 },
   { to: "/analytics", label: "Аналитика", icon: LineChart },
+  { to: "/assistant", label: "AI-помощник", icon: Sparkles },
   { to: "/settings", label: "Настройки", icon: SettingsIcon },
 ];
 
@@ -112,6 +118,8 @@ export default function App() {
           <Route path="/training" element={<Training />} />
           <Route path="/evaluation" element={<Evaluation />} />
           <Route path="/analytics" element={<Analytics />} />
+          <Route path="/assistant" element={<Assistant />} />
+          <Route path="/events" element={<Events />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>

@@ -13,6 +13,7 @@ import type { BlobStore } from "./blob.js";
 import type { Config, RuntimeSettings } from "./config.js";
 import { newId, nowIso, type Db, type Row } from "./db.js";
 import type { JobRunner } from "./jobs.js";
+import { answerQuestion } from "./assistant.js";
 import type { LiveBridge } from "./live.js";
 
 const execFileAsync = promisify(execFile);
@@ -563,9 +564,34 @@ export function createV1(ctx: ApiContext): Hono {
     });
   });
 
+  v1.post("/assistant/query", async (c) => {
+    const body = (await c.req.json()) as { question?: string };
+    const question = (body.question ?? "").trim();
+    if (!question) throw new ApiError(422, "Вопрос пустой");
+    if (question.length > 500) throw new ApiError(422, "Вопрос длиннее 500 символов");
+    return c.json(answerQuestion(db, question));
+  });
+
   v1.get("/events", (c) => {
     const items = db.listEvents(c.req.query("video_id"));
     return c.json({ items, total: items.length });
+  });
+
+  v1.patch("/events/:id", async (c) => {
+    const id = c.req.param("id");
+    const body = (await c.req.json()) as { status?: string };
+    const allowed = new Set(["detected", "uncertain", "confirmed", "rejected"]);
+    if (!body.status || !allowed.has(body.status)) {
+      throw new ApiError(
+        422,
+        "status должен быть одним из: detected, uncertain, confirmed, rejected",
+      );
+    }
+    if (!db.one("SELECT id FROM events WHERE id=?", id)) {
+      throw new ApiError(404, "Событие не найдено");
+    }
+    db.run("UPDATE events SET status=? WHERE id=?", body.status, id);
+    return c.json(db.one("SELECT * FROM events WHERE id=?", id));
   });
 
   v1.get("/zones", (c) => {

@@ -118,6 +118,42 @@ export type RuntimeSettingsPatch = Partial<{
   show_points: boolean;
 }>;
 
+
+export type EventRow = {
+  id: string;
+  type: string;
+  status: "detected" | "uncertain" | "confirmed" | "rejected" | string;
+  camera_id?: number | null;
+  video_id?: string | null;
+  start_ms?: number | null;
+  ts_utc?: string | null;
+  confidence?: number | null;
+  model_id?: string | null;
+  model_version?: string | null;
+  payload_json?: string | null;
+};
+
+export type AssistantMetric = { label: string; value: string | number };
+
+export type AssistantEvidence = {
+  kind: string;
+  id: string;
+  label: string;
+  video_id?: string;
+  start_ms?: number;
+  end_ms?: number;
+};
+
+export type AssistantAnswer = {
+  intent: string;
+  answer: string;
+  period: { from: string; to: string; label: string };
+  metrics: AssistantMetric[];
+  evidence: AssistantEvidence[];
+  confidence: "high" | "medium" | "low";
+  limitations: string[];
+};
+
 let apiBase = "";
 
 export async function loadConfig(): Promise<void> {
@@ -223,4 +259,20 @@ export const api = {
     }),
   settings: () => req<RuntimeSettings>("/api/v1/settings"),
   streamUrl: (sourceId: number) => `${apiBase}/api/v1/sources/${sourceId}/stream`,
+  events: (videoId?: string) =>
+    req<{ items: EventRow[]; total: number }>(
+      videoId ? `/api/v1/events?video_id=${encodeURIComponent(videoId)}` : "/api/v1/events"
+    ),
+  patchEvent: (id: string, status: string) =>
+    req<EventRow>(`/api/v1/events/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    }),
+  assistant: (question: string) =>
+    req<AssistantAnswer>("/api/v1/assistant/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    }),
 };
