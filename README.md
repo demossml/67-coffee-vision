@@ -57,6 +57,9 @@ npm run dev            # turbo: Hono :8000 + Vite :5173 (proxy /api, /stream)
 - `PATCH /api/v1/settings` — FPS анализа, JPEG, разрешение, FPS стрима (применяется на лету)
 - `POST /api/v1/videos`, `POST /api/v1/videos/:id/analyze`, `GET /api/v1/videos/:id/poses`
 - `GET /api/v1/sources/:id/stream` — MJPEG
+- `GET /api/v1/events`, `PATCH /api/v1/events/:id` — статусы событий
+- `POST /api/v1/assistant/query` — локальный детерминированный AI-помощник
+  (ответ с периодом, основаниями, уверенностью и ограничениями)
 - Документация: http://127.0.0.1:8000/api/docs
 
 ## Проверка

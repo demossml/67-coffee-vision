@@ -30,6 +30,8 @@ code{background:#fff;padding:2px 6px;border-radius:4px}h1{color:#002FA7}li{margi
 <li><code>POST /api/v1/videos/:id/analyze</code>, <code>GET /api/v1/videos/:id/poses</code></li>
 <li><code>GET/POST /api/v1/videos/:id/annotations</code></li>
 <li><code>GET/PATCH /api/v1/settings</code></li>
+<li><code>GET /api/v1/events</code>, <code>PATCH /api/v1/events/:id</code></li>
+<li><code>POST /api/v1/assistant/query</code></li>
 <li><code>GET /api/v1/jobs</code>, <code>GET /api/v1/models</code>, <code>GET /api/v1/classes</code></li>
 </ul>
 <p>Реализация: TypeScript + Hono. Python — только инструменты MediaPipe/sklearn.</p>
