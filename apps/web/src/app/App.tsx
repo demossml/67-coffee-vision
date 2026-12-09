@@ -38,6 +38,7 @@ import Receipts from "@/pages/Receipts";
 import Reconciliation from "@/pages/Reconciliation";
 import Shifts from "@/pages/Shifts";
 import Alerts from "@/pages/Alerts";
+import ActiveLearning from "@/pages/ActiveLearning";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -57,6 +58,7 @@ const NAV = [
   { to: "/reconciliation", label: "Сверка", icon: Activity },
   { to: "/shifts", label: "Смены", icon: BarChart3 },
   { to: "/alerts", label: "Уведомления", icon: Activity },
+  { to: "/review", label: "Очередь проверки", icon: PenTool },
   { to: "/settings", label: "Настройки", icon: SettingsIcon },
 ];
 
@@ -138,6 +140,7 @@ export default function App() {
           <Route path="/reconciliation" element={<Reconciliation />} />
           <Route path="/shifts" element={<Shifts />} />
           <Route path="/alerts" element={<Alerts />} />
+          <Route path="/review" element={<ActiveLearning />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>

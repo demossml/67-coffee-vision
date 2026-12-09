@@ -11,6 +11,8 @@ const PAGES = [
   { path: "/reconciliation", title: "Сверка" },
   { path: "/shifts", title: "Смены" },
   { path: "/alerts", title: "Уведомления" },
+  { path: "/review", title: "Очередь проверки" },
+  { path: "/evaluation", title: "Evaluation" },
   { path: "/settings", title: "Настройки" },
 ];
 

@@ -34,6 +34,7 @@ import type { JobRunner } from "./jobs.js";
 import { answerQuestion } from "./assistant.js";
 import { clipRange, extractClip } from "./clips.js";
 import { parseReceipts } from "./pos_import.js";
+import { classCoverage, splitByVideo } from "./datasets.js";
 import { suggestMatch } from "./reconcile.js";
 import { summarizeReconciliation } from "./reports.js";
 import type { WorkerPool } from "./live.js";
@@ -584,21 +585,25 @@ export function createV1(ctx: ApiContext): Hono {
       name: body.name,
       task: body.task ?? "action_recognition",
     });
-    let ids = (body.annotation_ids as string[]) ?? [];
-    if (ids.length === 0) ids = db.listAnnotations().map((a) => a.id as string);
-    const valRatio = Number(body.val_ratio ?? 0.2);
-    const nVal = ids.length > 1 ? Math.max(1, Math.floor(ids.length * valRatio)) : 0;
-    ids.forEach((aid, index) => {
-      if (!db.getAnnotation(aid)) return;
-      db.addDatasetItem(ds.id as string, aid, index < nVal ? "val" : "train");
-    });
-    const items = db.listDatasetItems(ds.id as string);
-    const stats = {
-      n_items: items.length,
-      train: items.filter((x) => x.split === "train").length,
-      val: items.filter((x) => x.split === "val").length,
-    };
-    db.run("UPDATE datasets SET stats_json=? WHERE id=?", JSON.stringify(stats), ds.id);
+    const requested = (body.annotation_ids as string[] | undefined) ?? [];
+    const annotations = db
+      .listAnnotations()
+      .filter((a) => requested.length === 0 || requested.includes(a.id as string));
+    const split = splitByVideo(
+      annotations.map((a) => ({ id: a.id as string, video_id: String(a.video_id) })),
+      Number(body.val_ratio ?? 0.2),
+    );
+    for (const assignment of split.assignments) {
+      if (!db.getAnnotation(assignment.id)) continue;
+      db.addDatasetItem(ds.id as string, assignment.id, assignment.split);
+    }
+    const stats = { ...split.stats, warnings: split.warnings };
+    db.run(
+      "UPDATE datasets SET stats_json=?, split_policy_json=? WHERE id=?",
+      JSON.stringify(stats),
+      JSON.stringify({ policy: "by_video", val_ratio: Number(body.val_ratio ?? 0.2) }),
+      ds.id,
+    );
     return c.json(db.getDataset(ds.id as string));
   });
 
@@ -606,6 +611,58 @@ export function createV1(ctx: ApiContext): Hono {
     const ds = db.getDataset(c.req.param("id"));
     if (!ds) throw new ApiError(404, "Датасет не найден");
     return c.json({ ...ds, items: db.listDatasetItems(ds.id as string) });
+  });
+
+  v1.get("/datasets/:id/coverage", (c) => {
+    const ds = db.getDataset(c.req.param("id"));
+    if (!ds) throw new ApiError(404, "Датасет не найден");
+    const items = db.listDatasetItems(ds.id as string);
+    const annotations = items
+      .map((item) => db.getAnnotation(String(item.annotation_id)))
+      .filter((a): a is Row => Boolean(a));
+    const classes = db.listClasses();
+    const coverage = classCoverage(
+      annotations.map((a) => ({ class_id: String(a.class_id) })),
+      classes.map((c) => String(c.id)),
+    );
+    return c.json({
+      dataset_id: ds.id,
+      total: annotations.length,
+      coverage,
+      by_split: {
+        train: items.filter((i) => i.split === "train").length,
+        val: items.filter((i) => i.split === "val").length,
+      },
+    });
+  });
+
+  // ---------- active learning ----------
+  v1.get("/active-learning", (c) => {
+    const limit = Math.min(200, Math.max(1, Number(c.req.query("limit")) || 50));
+    const events = db
+      .listEvents()
+      .filter((e) => e.status === "uncertain" || e.status === "detected")
+      .slice(0, limit)
+      .map((e) => ({
+        kind: "event",
+        id: String(e.id),
+        label: `${e.type} · камера ${e.camera_id ?? "—"} · ${e.status}`,
+        ts_utc: e.ts_utc,
+        status: e.status,
+      }));
+    const annotations = db
+      .listAnnotations()
+      .filter((a) => a.confidence != null && Number(a.confidence) < 0.5)
+      .slice(0, limit)
+      .map((a) => ({
+        kind: "annotation",
+        id: String(a.id),
+        label: `аннотация ${a.class_id} · confidence ${Number(a.confidence).toFixed(2)}`,
+        video_id: a.video_id,
+        start_ms: a.start_ms,
+        end_ms: a.end_ms,
+      }));
+    return c.json({ items: [...events, ...annotations].slice(0, limit), total: events.length + annotations.length });
   });
 
   // ---------- experiments ----------

@@ -310,6 +310,27 @@ export const api = {
     }),
   getDataset: (id: string) => req<Dataset & { items: any[] }>(`/api/v1/datasets/${id}`),
   experiments: () => req<{ items: Experiment[]; total: number }>("/api/v1/experiments"),
+  datasetCoverage: (id: string) =>
+    req<{
+      dataset_id: string;
+      total: number;
+      coverage: { counts: Record<string, number>; missing: string[]; imbalance: number | null };
+      by_split: { train: number; val: number };
+    }>(`/api/v1/datasets/${id}/coverage`),
+  activeLearning: (limit = 50) =>
+    req<{
+      items: {
+        kind: "event" | "annotation";
+        id: string;
+        label: string;
+        ts_utc?: string | null;
+        status?: string;
+        video_id?: string | null;
+        start_ms?: number | null;
+        end_ms?: number | null;
+      }[];
+      total: number;
+    }>(`/api/v1/active-learning?limit=${limit}`),
   createExperiment: (body: { dataset_id: string; algorithm?: string }) =>
     req<{ experiment: Experiment; job: Job }>("/api/v1/experiments", {
       method: "POST",
