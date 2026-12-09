@@ -502,7 +502,9 @@ export function createV1(ctx: ApiContext): Hono {
     blob.putBytes(key, buf);
     const sha = createHash("sha256").update(buf).digest("hex");
     const camera = c.req.query("camera_id");
+    const synthetic = c.req.query("demo") === "1";
     const meta = await probeVideo(blob.path(key));
+    if (synthetic) db.run("UPDATE videos SET synthetic=1 WHERE id=?", id);
     await makeThumbnail(blob.path(key), blob.path(`thumbnails/${id}.jpg`));
     return c.json(
       db.insertVideo({

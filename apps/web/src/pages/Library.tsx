@@ -99,7 +99,10 @@ export default function LibraryPage() {
               {videos.data.items.map((v: Video) => (
                 <tr key={v.id} className="border-b border-black/5 last:border-0">
                   <td className="px-4 py-3">
-                    <div className="font-medium text-ink">{v.filename}</div>
+                    <div className="flex items-center gap-2 font-medium text-ink">
+                      {v.filename}
+                      {v.synthetic ? <Badge tone="warn">DEMO</Badge> : null}
+                    </div>
                     <div className="text-[11px] text-ink-muted font-mono">{v.id}</div>
                   </td>
                   <td className="px-4 py-3 tabular-nums">{fmtMs(v.duration_ms)}</td>

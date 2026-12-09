@@ -211,6 +211,18 @@ describe("История событий", () => {
   });
 });
 
+describe("DEMO-ролики", () => {
+  it("флаг synthetic виден в списке видео", async () => {
+    const { app, db } = makeApp();
+    const video = db.insertVideo({ filename: "demo.mp4", path_key: "videos/demo.mp4" });
+    db.run("UPDATE videos SET synthetic=1 WHERE id=?", video.id);
+    const list = (await (await app.request("/api/v1/videos")).json()) as {
+      items: { id: string; synthetic: number }[];
+    };
+    expect(list.items.find((v) => v.id === video.id)?.synthetic).toBe(1);
+  });
+});
+
 describe("Политика хранения", () => {
   it("по умолчанию dry-run и бессрочное хранение", async () => {
     const { app } = makeApp();

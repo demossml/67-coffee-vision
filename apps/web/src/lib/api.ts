@@ -61,6 +61,7 @@ export type Video = {
   fps?: number | null;
   size_bytes?: number | null;
   status: string;
+  synthetic?: number | boolean;
   camera_id?: number | null;
   imported_at: string;
   error?: string | null;
