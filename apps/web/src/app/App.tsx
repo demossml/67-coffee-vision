@@ -173,7 +173,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 p-4 md:p-8">
+      <main className="min-w-0 flex-1 p-4 pb-24 md:p-8">
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/live" element={<Live />} />
@@ -196,6 +196,27 @@ export default function App() {
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>
+
+      <nav className="fixed inset-x-0 bottom-0 z-20 flex border-t bg-card/95 backdrop-blur md:hidden">
+        {NAV.filter(({ to }) => ["/", "/live", "/events", "/reconciliation", "/settings"].includes(to)).map(
+          ({ to, label, icon: Icon }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={to === "/"}
+              className={({ isActive }) =>
+                cn(
+                  "flex flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[10px]",
+                  isActive ? "text-brand" : "text-muted-foreground",
+                )
+              }
+            >
+              <Icon size={18} strokeWidth={1.75} />
+              {label}
+            </NavLink>
+          ),
+        )}
+      </nav>
     </div>
   );
 }
