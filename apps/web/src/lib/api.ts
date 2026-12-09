@@ -260,6 +260,11 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  login: (pin: string) =>
+    req<{ ok: boolean; role: string }>("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ pin }),
+    }),
   health: () =>
     req<{ status: string; version: string; product: string }>("/api/v1/health"),
   system: () => req<SystemStatus>("/api/v1/system"),

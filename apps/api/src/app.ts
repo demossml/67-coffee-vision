@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import type { ApiContext } from "./routes.js";
 import { ApiError, createV1 } from "./routes.js";
 import { REPO_ROOT } from "./python.js";
+import { authCookie, authEnabled, forbiddenFor, isPublicPath, issueToken, readCookie, roleForPin, verifyToken } from "./auth.js";
 
 const DOCS_HTML = `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><title>API 6.7 COFFEE VISION STUDIO</title>
@@ -44,6 +45,32 @@ export function createApp(ctx: ApiContext): Hono {
       { error: { code: "internal", message: err instanceof Error ? err.message : String(err) } },
       500,
     );
+  });
+
+  app.post("/api/v1/auth/login", async (c) => {
+    let pin = "";
+    try {
+      const body = (await c.req.json()) as { pin?: string };
+      pin = String(body?.pin ?? "");
+    } catch {
+      /* пустой body */
+    }
+    const role = roleForPin(pin);
+    if (!role) return c.json({ error: { code: "auth", message: "Неверный PIN" } }, 401);
+    c.header("Set-Cookie", authCookie(issueToken(role)));
+    return c.json({ ok: true, role });
+  });
+
+  app.use("/api/v1/*", async (c, next) => {
+    if (!authEnabled() || isPublicPath(c.req.path)) return next();
+    const role = verifyToken(readCookie(c.req.header("cookie")));
+    if (!role) {
+      return c.json({ error: { code: "auth", message: "Требуется PIN-вход" } }, 401);
+    }
+    if (forbiddenFor(role, c.req.path)) {
+      return c.json({ error: { code: "forbidden", message: "Недостаточно прав для этого раздела" } }, 403);
+    }
+    return next();
   });
 
   app.route("/api/v1", createV1(ctx));

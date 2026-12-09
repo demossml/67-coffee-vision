@@ -15,8 +15,9 @@ import {
   Menu,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
+import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Toaster } from "sonner";
@@ -62,8 +63,57 @@ const NAV = [
   { to: "/settings", label: "Настройки", icon: SettingsIcon },
 ];
 
+function LoginGate() {
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background p-6">
+      <form
+        className="w-full max-w-sm space-y-3 rounded-xl border bg-card p-6 shadow-sm"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError(null);
+          try {
+            await api.login(pin);
+            window.location.reload();
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Неверный PIN");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <div className="text-sm font-semibold tracking-wide text-primary">6.7 COFFEE VISION STUDIO</div>
+        <p className="text-xs text-muted-foreground">Введите PIN для локального доступа.</p>
+        <input
+          type="password"
+          inputMode="numeric"
+          autoFocus
+          className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+          value={pin}
+          onChange={(e) => setPin(e.target.value)}
+        />
+        {error ? <p className="text-xs text-red-600">{error}</p> : null}
+        <Button className="w-full" disabled={!pin || busy} type="submit">
+          {busy ? "Проверяю…" : "Войти"}
+        </Button>
+      </form>
+    </div>
+  );
+}
+
 export default function App() {
   const [open, setOpen] = useState(false);
+  const [authRequired, setAuthRequired] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    fetch("/api/v1/system", { credentials: "same-origin" })
+      .then((res) => setAuthRequired(res.status === 401))
+      .catch(() => setAuthRequired(false));
+  }, []);
 
   const nav = (
     <nav className="flex flex-1 flex-col gap-0.5 p-2">
@@ -88,6 +138,8 @@ export default function App() {
       ))}
     </nav>
   );
+
+  if (authRequired) return <LoginGate />;
 
   return (
     <div className="flex min-h-screen flex-col bg-background md:flex-row">

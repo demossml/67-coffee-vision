@@ -231,6 +231,48 @@ describe("Политика хранения", () => {
   });
 });
 
+describe("PIN-доступ", () => {
+  it("без PIN открыто, с PIN требует вход и ограничивает бариста", async () => {
+    const { app } = makeApp();
+    expect((await app.request("/api/v1/system")).status).toBe(200);
+
+    process.env.OWNER_PIN = "1111";
+    process.env.BARISTA_PIN = "2222";
+    try {
+      expect((await app.request("/api/v1/system")).status).toBe(401);
+
+      const bad = await app.request("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: "0000" }),
+      });
+      expect(bad.status).toBe(401);
+
+      const owner = await app.request("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: "1111" }),
+      });
+      expect(owner.status).toBe(200);
+      const cookie = owner.headers.get("set-cookie")?.split(";")[0] ?? "";
+      expect(cookie).toContain("cv_auth=");
+      expect((await app.request("/api/v1/system", { headers: { cookie } })).status).toBe(200);
+
+      const barista = await app.request("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: "2222" }),
+      });
+      const baristaCookie = barista.headers.get("set-cookie")?.split(";")[0] ?? "";
+      expect((await app.request("/api/v1/metrics", { headers: { cookie: baristaCookie } })).status).toBe(403);
+      expect((await app.request("/api/v1/system", { headers: { cookie: baristaCookie } })).status).toBe(200);
+    } finally {
+      delete process.env.OWNER_PIN;
+      delete process.env.BARISTA_PIN;
+    }
+  });
+});
+
 describe("Метрики", () => {
   it("отдаёт site_id, задания и камеры", async () => {
     const { app } = makeApp();
