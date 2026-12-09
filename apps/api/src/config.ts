@@ -33,6 +33,7 @@ export interface RuntimeSettings {
 
 export class Config {
   readonly host = process.env.HOST ?? "127.0.0.1";
+  readonly siteId = process.env.SITE_ID ?? "main";
   readonly port = envInt("PORT", 8000);
   readonly modelPath = process.env.MODEL_PATH ?? "models/pose_landmarker_lite.task";
   readonly numPoses = envInt("NUM_POSES", 2);

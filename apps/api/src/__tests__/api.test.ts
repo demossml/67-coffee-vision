@@ -211,6 +211,23 @@ describe("История событий", () => {
   });
 });
 
+describe("Метрики", () => {
+  it("отдаёт site_id, задания и камеры", async () => {
+    const { app } = makeApp();
+    const body = (await (await app.request("/api/v1/metrics")).json()) as {
+      site_id: string;
+      jobs: { total: number };
+      cameras: unknown[];
+      events_total: number;
+    };
+    expect(body.site_id).toBe("main");
+    expect(body).toHaveProperty("memory_mb");
+    expect(body.jobs.total).toBe(0);
+    expect(Array.isArray(body.cameras)).toBe(true);
+    expect(body.events_total).toBe(0);
+  });
+});
+
 describe("Смены и уведомления", () => {
   it("смена создаётся, закрывается и считает KPI", async () => {
     const { app, db } = makeApp();

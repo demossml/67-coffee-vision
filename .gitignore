@@ -27,6 +27,7 @@ data/models/*
 data/exports/*
 data/logs/*
 data/studio.db
+data/backups/*
 data/*.db-wal
 data/*.db-shm
 *.log

@@ -1,5 +1,6 @@
 /** REST /api/v1 на Hono. Только локальный режим. */
 import { execFile } from "node:child_process";
+import { loadavg } from "node:os";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname } from "node:path";
@@ -248,12 +249,51 @@ export function createV1(ctx: ApiContext): Hono {
       load: Number(st.load.toFixed(2)),
       host: config.host,
       port: config.port,
+      site_id: config.siteId,
       pose_overlay: st.pose_overlay,
       show_points: st.show_points,
       last_frame_at: st.last_frame_at,
       frame_age_ms: st.frame_age_ms,
       reconnect_count: st.reconnect_count,
       error: st.error,
+    });
+  });
+
+  v1.get("/metrics", (c) => {
+    const jobs = db.listJobs();
+    const cameras = listSources(db).map((source) => {
+      const st = live.getStatusFor(source.id);
+      return {
+        id: source.id,
+        name: source.name,
+        running: st.running,
+        status: st.camera_status,
+        proc_fps: st.proc_fps,
+        inference_ms: st.inference_ms,
+        frame_age_ms: st.frame_age_ms,
+        reconnect_count: st.reconnect_count,
+      };
+    });
+    const videos = db.listVideos();
+    return c.json({
+      site_id: config.siteId,
+      uptime_s: Math.round(process.uptime()),
+      load: Number(loadavg()[0]?.toFixed(2) ?? 0),
+      memory_mb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+      jobs: {
+        total: jobs.length,
+        queued: jobs.filter((j) => j.status === "queued").length,
+        running: jobs.filter((j) => j.status === "running").length,
+        error: jobs.filter((j) => j.status === "error").length,
+      },
+      videos: {
+        total: videos.length,
+        error: videos.filter((v) => v.status === "error").length,
+      },
+      events_total: db.one<{ c: number }>("SELECT COUNT(*) AS c FROM events")?.c ?? 0,
+      receipts_total: db.one<{ c: number }>("SELECT COUNT(*) AS c FROM receipts")?.c ?? 0,
+      alerts_open: db.one<{ c: number }>("SELECT COUNT(*) AS c FROM alerts WHERE status='open'")?.c ?? 0,
+      cameras,
     });
   });
 
@@ -264,6 +304,7 @@ export function createV1(ctx: ApiContext): Hono {
       mode: "local",
       host: config.host,
       port: config.port,
+      site_id: config.siteId,
       cameras: Object.keys(config.cameraUrls).map(Number).sort((a, b) => a - b),
       analysis_fps: config.settings.analysisFps,
       process_size: [config.settings.processWidth, config.settings.processHeight],

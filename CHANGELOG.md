@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.x — M10 (частично): метрики и бэкап
+
+### Добавлено
+- `GET /api/v1/metrics`: site_id, uptime, load, RSS API, задания по статусам, видео/ошибки, события, чеки, открытые алерты, камеры (`proc_fps`, `inference_ms`, `frame_age_ms`, `reconnect_count`).
+- `SITE_ID` в конфигурации и `site_id` в `/system`.
+- `scripts/backup.sh`: консистентный бэкап SQLite (`.backup`), видео/позы/миниатюры/модели/клипы; `data/backups/*` в `.gitignore`.
+- Тест `/metrics`.
+
+### Не сделано в M10
+- Нагрузочный тест MJPEG, формальные лимиты памяти/очереди кадров, site_id в ключевых таблицах и фильтрах API, ротация логов.
+
 ## 0.5.x — M9: датасет, оценка, active learning
 
 ### Добавлено
