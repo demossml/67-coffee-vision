@@ -11,6 +11,8 @@ export const SettingsPatchSchema = z
     process_width: z.number().int().min(320).max(1280).optional(),
     process_height: z.number().int().min(180).max(720).optional(),
     stream_max_fps: z.number().min(1).max(30).optional(),
+    retention_video_days: z.number().int().min(0).max(3650).optional(),
+    retention_clip_days: z.number().int().min(0).max(3650).optional(),
     pose_overlay: z.boolean().optional(),
     show_points: z.boolean().optional(),
   })

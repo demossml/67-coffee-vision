@@ -112,6 +112,8 @@ export type RuntimeSettings = {
   process_height: number;
   stream_jpeg_quality: number;
   stream_max_fps: number;
+  retention_video_days: number;
+  retention_clip_days: number;
   pose_overlay: boolean;
   show_points: boolean;
   limits: {
@@ -129,6 +131,8 @@ export type RuntimeSettingsPatch = Partial<{
   process_height: number;
   stream_jpeg_quality: number;
   stream_max_fps: number;
+  retention_video_days: number;
+  retention_clip_days: number;
   pose_overlay: boolean;
   show_points: boolean;
 }>;
@@ -347,6 +351,14 @@ export const api = {
     req<{ items: Zone[]; total: number }>(
       cameraId != null ? `/api/v1/zones?camera_id=${cameraId}` : "/api/v1/zones"
     ),
+  retention: (dryRun: boolean) =>
+    req<{
+      dry_run: boolean;
+      candidates: { videos: number; clips: number };
+      deleted: { videos: string[]; clips: string[] };
+      skipped: { id: string; reason: string }[];
+      policy: { video_days: number; clip_days: number };
+    }>("/api/v1/maintenance/retention", { method: "POST", body: JSON.stringify({ dry_run: dryRun }) }),
   patchSettings: (body: RuntimeSettingsPatch) =>
     req<RuntimeSettings>("/api/v1/settings", {
       method: "PATCH",

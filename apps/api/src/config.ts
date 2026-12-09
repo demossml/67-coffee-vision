@@ -27,6 +27,8 @@ export interface RuntimeSettings {
   processWidth: number;
   processHeight: number;
   streamMaxFps: number;
+  videoRetentionDays: number;
+  clipRetentionDays: number;
   poseOverlay: boolean;
   showPoints: boolean;
 }
@@ -54,6 +56,8 @@ export class Config {
     processWidth: envInt("PROCESS_WIDTH", DEFAULTS.process_width),
     processHeight: envInt("PROCESS_HEIGHT", DEFAULTS.process_height),
     streamMaxFps: envFloat("STREAM_MAX_FPS", DEFAULTS.stream_max_fps),
+    videoRetentionDays: envInt("RETENTION_VIDEO_DAYS", DEFAULTS.retention_video_days),
+    clipRetentionDays: envInt("RETENTION_CLIP_DAYS", DEFAULTS.retention_clip_days),
     poseOverlay: DEFAULTS.pose_overlay,
     showPoints: DEFAULTS.show_points,
   };
@@ -90,6 +94,16 @@ export class Config {
     }
     if (values.stream_max_fps !== undefined) {
       this.settings.streamMaxFps = clamp("stream_max_fps", Number(values.stream_max_fps));
+    }
+    if (values.retention_video_days !== undefined) {
+      this.settings.videoRetentionDays = Math.round(
+        clamp("retention_video_days", Number(values.retention_video_days)),
+      );
+    }
+    if (values.retention_clip_days !== undefined) {
+      this.settings.clipRetentionDays = Math.round(
+        clamp("retention_clip_days", Number(values.retention_clip_days)),
+      );
     }
     set("poseOverlay", (v) => ["1", "true", "yes", "on"].includes(v.toLowerCase()));
     set("showPoints", (v) => ["1", "true", "yes", "on"].includes(v.toLowerCase()));

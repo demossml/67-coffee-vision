@@ -14,6 +14,8 @@ export const SETTING_RANGES = {
   process_width: { min: 320, max: 1280 },
   process_height: { min: 180, max: 720 },
   stream_max_fps: { min: 1, max: 30 },
+  retention_video_days: { min: 0, max: 3650 },
+  retention_clip_days: { min: 0, max: 3650 },
 } as const;
 
 export type RuntimeSettingKey = keyof typeof SETTING_RANGES;
@@ -34,6 +36,8 @@ export const DEFAULTS = {
   process_width: 640,
   process_height: 360,
   stream_max_fps: 15,
+  retention_video_days: 0,
+  retention_clip_days: 0,
   pose_overlay: true,
   show_points: true,
 } as const;

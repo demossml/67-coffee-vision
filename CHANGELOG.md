@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.x — M5.4: retention и квоты
+
+### Добавлено
+- Runtime-настройки `retention_video_days` и `retention_clip_days` (0 — бессрочно), env `RETENTION_*`, сохранение в SQLite.
+- `POST /api/v1/maintenance/retention` с обязательным `dry_run` по умолчанию; видео с разметкой и активным анализом пропускаются.
+- UI в «Настройках»: ползунки хранения, «Проверить старые данные» и явное «Удалить по политике».
+- Тесты: 2 unit `expiredRows`, API dry-run.
+
 ## 0.5.x — M11 (частично): мобильные e2e и приватность
 
 ### Добавлено

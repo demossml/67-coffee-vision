@@ -211,6 +211,26 @@ describe("История событий", () => {
   });
 });
 
+describe("Политика хранения", () => {
+  it("по умолчанию dry-run и бессрочное хранение", async () => {
+    const { app } = makeApp();
+    const res = await app.request("/api/v1/maintenance/retention", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      dry_run: boolean;
+      candidates: { videos: number; clips: number };
+      policy: { video_days: number; clip_days: number };
+    };
+    expect(body.dry_run).toBe(true);
+    expect(body.candidates).toEqual({ videos: 0, clips: 0 });
+    expect(body.policy).toEqual({ video_days: 0, clip_days: 0 });
+  });
+});
+
 describe("Метрики", () => {
   it("отдаёт site_id, задания и камеры", async () => {
     const { app } = makeApp();

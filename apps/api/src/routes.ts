@@ -36,6 +36,7 @@ import { answerQuestion } from "./assistant.js";
 import { clipRange, extractClip } from "./clips.js";
 import { parseReceipts } from "./pos_import.js";
 import { classCoverage, splitByVideo } from "./datasets.js";
+import { expiredRows } from "./retention.js";
 import { suggestMatch } from "./reconcile.js";
 import { summarizeReconciliation } from "./reports.js";
 import type { WorkerPool } from "./live.js";
@@ -76,6 +77,8 @@ function settingsPayload(s: RuntimeSettings): Record<string, unknown> {
     process_height: s.processHeight,
     stream_jpeg_quality: s.streamJpegQuality,
     stream_max_fps: s.streamMaxFps,
+    retention_video_days: s.videoRetentionDays,
+    retention_clip_days: s.clipRetentionDays,
     pose_overlay: s.poseOverlay,
     show_points: s.showPoints,
     limits: Object.fromEntries(
@@ -256,6 +259,58 @@ export function createV1(ctx: ApiContext): Hono {
       frame_age_ms: st.frame_age_ms,
       reconnect_count: st.reconnect_count,
       error: st.error,
+    });
+  });
+
+  v1.post("/maintenance/retention", async (c) => {
+    let dryRun = true;
+    try {
+      const body = (await c.req.json()) as { dry_run?: boolean };
+      dryRun = body?.dry_run !== false;
+    } catch {
+      /* тело не обязательно, по умолчанию dry-run */
+    }
+    const days = config.settings.videoRetentionDays;
+    const clipDays = config.settings.clipRetentionDays;
+    const videos = expiredRows(db.listVideos(), days);
+    const clips = expiredRows(db.listClips(), clipDays);
+
+    const deleted: { videos: string[]; clips: string[] } = { videos: [], clips: [] };
+    const skipped: { id: string; reason: string }[] = [];
+
+    for (const video of videos) {
+      const id = String(video.id);
+      if (video.status === "analyzing") {
+        skipped.push({ id, reason: "идёт анализ" });
+        continue;
+      }
+      if (db.countAnnotations(id) > 0) {
+        skipped.push({ id, reason: "есть разметка" });
+        continue;
+      }
+      if (!dryRun) {
+        blob.delete(String(video.path_key));
+        db.deleteVideo(id);
+      }
+      deleted.videos.push(id);
+    }
+
+    for (const clip of clips) {
+      const id = String(clip.id);
+      if (!dryRun) {
+        blob.delete(String(clip.path_key));
+        db.deleteClip(id);
+      }
+      deleted.clips.push(id);
+    }
+
+    return c.json({
+      ok: true,
+      dry_run: dryRun,
+      policy: { video_days: days, clip_days: clipDays },
+      candidates: { videos: videos.length, clips: clips.length },
+      deleted,
+      skipped,
     });
   });
 
@@ -1118,6 +1173,8 @@ export function createV1(ctx: ApiContext): Hono {
     if (body.process_width !== undefined) next.processWidth = body.process_width;
     if (body.process_height !== undefined) next.processHeight = body.process_height;
     if (body.stream_max_fps !== undefined) next.streamMaxFps = body.stream_max_fps;
+    if (body.retention_video_days !== undefined) next.videoRetentionDays = body.retention_video_days;
+    if (body.retention_clip_days !== undefined) next.clipRetentionDays = body.retention_clip_days;
     if (body.pose_overlay !== undefined) next.poseOverlay = body.pose_overlay;
     if (body.show_points !== undefined) next.showPoints = body.show_points;
 

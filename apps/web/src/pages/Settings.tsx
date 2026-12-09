@@ -17,6 +17,8 @@ type Form = {
   process_width: number;
   process_height: number;
   stream_max_fps: number;
+  retention_video_days: number;
+  retention_clip_days: number;
   pose_overlay: boolean;
   show_points: boolean;
 };
@@ -28,6 +30,8 @@ function fromSettings(s: RuntimeSettings): Form {
     process_width: s.process_width,
     process_height: s.process_height,
     stream_max_fps: s.stream_max_fps,
+    retention_video_days: s.retention_video_days ?? 0,
+    retention_clip_days: s.retention_clip_days ?? 0,
     pose_overlay: s.pose_overlay ?? true,
     show_points: s.show_points ?? true,
   };
@@ -93,6 +97,11 @@ export default function SettingsPage() {
     if (settingsQuery.data) setForm(fromSettings(settingsQuery.data));
   }, [settingsQuery.data]);
 
+  const cleanup = useMutation({
+    mutationFn: (dryRun: boolean) => api.retention(dryRun),
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   const save = useMutation({
     mutationFn: () => {
       if (!form) throw new Error("Нет формы");
@@ -102,6 +111,8 @@ export default function SettingsPage() {
         process_width: form.process_width,
         process_height: form.process_height,
         stream_max_fps: form.stream_max_fps,
+        retention_video_days: form.retention_video_days,
+        retention_clip_days: form.retention_clip_days,
         pose_overlay: form.pose_overlay,
         show_points: form.show_points,
       });
@@ -145,6 +156,34 @@ export default function SettingsPage() {
       )}
 
       <div className="space-y-4">
+        <Card className="p-4">
+          <h2 className="text-sm font-medium">Хранение данных</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Автоудаления нет. Сначала проверьте кандидатов, затем удалите вручную. Видео с разметкой
+            и активным анализом пропускаются.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={cleanup.isPending} onClick={() => cleanup.mutate(true)}>
+              Проверить старые данные
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={cleanup.isPending || !cleanup.data || cleanup.data.candidates.videos + cleanup.data.candidates.clips === 0}
+              onClick={() => cleanup.mutate(false)}
+            >
+              Удалить по политике
+            </Button>
+          </div>
+          {cleanup.data ? (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {cleanup.data.dry_run ? "Кандидаты" : "Удалено"}: видео {cleanup.data.candidates.videos}, клипов{" "}
+              {cleanup.data.candidates.clips}
+              {cleanup.data.skipped.length > 0 ? ` · пропущено: ${cleanup.data.skipped.length}` : ""}
+            </p>
+          ) : null}
+        </Card>
+
         <Card>
           <CardHeader>
             <CardTitle>Видео и анализ</CardTitle>

@@ -107,6 +107,10 @@ export class Db {
     return this.getVideo(id)!;
   }
 
+  countAnnotations(videoId: string): number {
+    return this.one<{ c: number }>("SELECT COUNT(*) AS c FROM annotations WHERE video_id=?", videoId)?.c ?? 0;
+  }
+
   listVideos(): Row[] {
     return this.rows("SELECT * FROM videos ORDER BY imported_at DESC");
   }
@@ -611,6 +615,10 @@ export class Db {
 
   getClip(id: string): Row | undefined {
     return this.one("SELECT * FROM clips WHERE id=?", id);
+  }
+
+  deleteClip(id: string): void {
+    this.run("DELETE FROM clips WHERE id=?", id);
   }
 
   listTracks(cameraId?: number): Row[] {
