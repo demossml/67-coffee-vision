@@ -15,6 +15,16 @@ def emit(payload: dict) -> None:
     print(json.dumps(payload, ensure_ascii=False), flush=True)
 
 
+def build_confusion(y_true, y_pred):
+    """Матрица ошибок без numpy: строки — истина, столбцы — предсказание."""
+    labels = sorted(set(y_true) | set(y_pred))
+    index = {label: i for i, label in enumerate(labels)}
+    matrix = [[0 for _ in labels] for _ in labels]
+    for truth, pred in zip(y_true, y_pred):
+        matrix[index[truth]][index[pred]] += 1
+    return {"labels": labels, "matrix": matrix}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--payload", required=True)
@@ -71,9 +81,10 @@ def main() -> int:
             yv = [label for label, keep in zip(y_val, mask) if keep]
             pred = encoder.inverse_transform(model.predict(Xv))
             metrics["val_accuracy"] = float(accuracy_score(yv, pred))
-            metrics["report"] = classification_report(
-                yv, pred, output_dict=True, zero_division=0
-            )
+            report = classification_report(yv, pred, output_dict=True, zero_division=0)
+            metrics["report"] = report
+            metrics["macro_f1"] = float(report["macro avg"]["f1-score"])
+            metrics["confusion_matrix"] = build_confusion(yv, list(pred))
         else:
             metrics["val_accuracy"] = None
             metrics["note"] = "Валидация: метки не пересекаются с train"

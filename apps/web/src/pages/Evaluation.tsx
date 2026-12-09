@@ -5,6 +5,46 @@ import { Badge, Card, EmptyState, ErrorBox, PageHeader } from "@/components/ui";
 
 type Metrics = Record<string, unknown>;
 
+function ConfusionMatrix({ value }: { value: unknown }) {
+  if (!value || typeof value !== "object") return null;
+  const data = value as { labels?: unknown; matrix?: unknown };
+  if (!Array.isArray(data.labels) || !Array.isArray(data.matrix)) return null;
+  const labels = data.labels as string[];
+  const matrix = data.matrix as number[][];
+  return (
+    <div className="mt-3 overflow-x-auto">
+      <div className="mb-1 text-xs font-medium text-ink-muted">Матрица ошибок</div>
+      <table className="text-[11px]">
+        <thead>
+          <tr>
+            <th />
+            {labels.map((label) => (
+              <th key={label} className="px-1 pb-1 font-normal text-ink-muted">
+                {label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {matrix.map((row, i) => (
+            <tr key={labels[i] ?? i}>
+              <th className="pr-1 text-right font-normal text-ink-muted">{labels[i]}</th>
+              {row.map((cell, j) => (
+                <td
+                  key={j}
+                  className={`px-1 text-center ${i === j && cell > 0 ? "font-semibold text-green-700" : cell > 0 ? "text-red-700" : "text-ink-muted"}`}
+                >
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function parseMetrics(exp: Experiment): Metrics {
   if (!exp.metrics_json) return {};
   try {
@@ -110,6 +150,7 @@ export default function Evaluation() {
                         </div>
                       ))}
                   </dl>
+                  <ConfusionMatrix value={metrics.confusion_matrix} />
                 </div>
               );
             })}
