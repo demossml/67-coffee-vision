@@ -23,6 +23,13 @@ if [ ! -f models/pose_landmarker_lite.task ]; then
 fi
 echo "  модель: $(wc -c < models/pose_landmarker_lite.task | tr -d ' ') байт"
 
+if [ ! -f models/hand_landmarker.task ]; then
+  echo "=== Hand Landmarker ==="
+  curl -sL -o models/hand_landmarker.task \
+    "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+  echo "  модель: $(wc -c < models/hand_landmarker.task | tr -d ' ') байт"
+fi
+
 echo "[3/4] Node-зависимости (npm workspaces + Turbo)"
 if command -v npm >/dev/null 2>&1; then
   npm install --silent
