@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.x — M10.3: site_id в ключевых таблицах
+
+### Добавлено
+- Миграция 010: `site_id` (default `main`) в `events`, `videos`, `receipts`, `shifts`.
+- Фильтры `?site_id=` для `GET /events`, `/videos`, `/receipts`, `/shifts`.
+- API-тест: default `main`, другой site пуст.
+
 ## 0.5.x — M10.1: нагрузка MJPEG
 
 ### Добавлено

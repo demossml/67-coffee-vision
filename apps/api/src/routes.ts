@@ -484,7 +484,10 @@ export function createV1(ctx: ApiContext): Hono {
 
   // ---------- videos ----------
   v1.get("/videos", (c) => {
-    const items = db.listVideos();
+    const site = c.req.query("site_id");
+    const items = site
+      ? db.rows<Row>("SELECT * FROM videos WHERE site_id=? ORDER BY imported_at DESC", site)
+      : db.listVideos();
     return c.json({ items, total: items.length });
   });
 
@@ -814,6 +817,11 @@ export function createV1(ctx: ApiContext): Hono {
   });
 
   v1.get("/events", (c) => {
+    const site = c.req.query("site_id");
+    if (site) {
+      const items = db.rows<Row>("SELECT * FROM events WHERE site_id=? ORDER BY ts_utc DESC LIMIT 200", site);
+      return c.json({ items, total: items.length });
+    }
     const items = db.listEvents(c.req.query("video_id"));
     return c.json({ items, total: items.length });
   });
@@ -937,7 +945,10 @@ export function createV1(ctx: ApiContext): Hono {
 
   // ---------- смены ----------
   v1.get("/shifts", (c) => {
-    const items = db.listShifts();
+    const site = c.req.query("site_id");
+    const items = site
+      ? db.rows<Row>("SELECT * FROM shifts WHERE site_id=? ORDER BY started_at DESC LIMIT 200", site)
+      : db.listShifts();
     return c.json({ items, total: items.length });
   });
 
@@ -1148,7 +1159,10 @@ export function createV1(ctx: ApiContext): Hono {
   });
 
   v1.get("/receipts", (c) => {
-    const items = db.listReceipts(Number(c.req.query("limit")) || 200);
+    const site = c.req.query("site_id");
+    const items = site
+      ? db.rows<Row>("SELECT * FROM receipts WHERE site_id=? ORDER BY ts_utc DESC LIMIT 200", site)
+      : db.listReceipts(Number(c.req.query("limit")) || 200);
     return c.json({ items, total: items.length });
   });
 

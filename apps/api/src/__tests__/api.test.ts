@@ -211,6 +211,22 @@ describe("История событий", () => {
   });
 });
 
+describe("site_id", () => {
+  it("фильтрует события и чеки по точке", async () => {
+    const { app, db } = makeApp();
+    db.insertEvent({ type: "zone_enter", camera_id: 1 });
+    db.insertReceipt({ external_id: "r1", ts_utc: new Date().toISOString(), total: 100 });
+
+    const main = (await (await app.request("/api/v1/events?site_id=main")).json()) as { total: number };
+    const other = (await (await app.request("/api/v1/events?site_id=other")).json()) as { total: number };
+    expect(main.total).toBe(1);
+    expect(other.total).toBe(0);
+
+    const receipts = (await (await app.request("/api/v1/receipts?site_id=main")).json()) as { total: number };
+    expect(receipts.total).toBe(1);
+  });
+});
+
 describe("DEMO-ролики", () => {
   it("флаг synthetic виден в списке видео", async () => {
     const { app, db } = makeApp();
