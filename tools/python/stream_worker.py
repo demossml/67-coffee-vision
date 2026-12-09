@@ -51,6 +51,24 @@ def main() -> None:
     commands = Commands()
     tracker = IouTracker()
     fid = 0
+    hands_detector = None
+    hand_path = os.environ.get("HAND_MODEL_PATH", "models/hand_landmarker.task")
+    if os.environ.get("HANDS_ENABLED", "0") == "1" and os.path.exists(hand_path):
+        try:
+            import mediapipe as mp
+            from mediapipe.tasks import python as mp_python
+            from mediapipe.tasks.python import vision
+
+            hands_detector = vision.HandLandmarker.create_from_options(
+                vision.HandLandmarkerOptions(
+                    base_options=mp_python.BaseOptions(model_asset_path=hand_path),
+                    num_hands=2,
+                    running_mode=vision.RunningMode.VIDEO,
+                )
+            )
+            log_meta(hands="loaded")
+        except Exception as exc:  # noqa: BLE001
+            log_meta(hands_error=str(exc))
     threading.Thread(target=read_stdin, args=(commands,), daemon=True).start()
 
     model_path = os.environ.get("MODEL_PATH", "models/pose_landmarker_lite.task")
@@ -172,6 +190,20 @@ def main() -> None:
                 clean = small.copy()
                 people = len(result.pose_landmarks) if result.pose_landmarks else 0
                 zone_ids = zones_present(result.pose_landmarks, snapshot.get("zones") or [])
+                hands_payload = []
+                if hands_detector is not None:
+                    try:
+                        import mediapipe as mp
+
+                        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                        hand_result = hands_detector.detect_for_video(mp_image, int(now * 1000))
+                        for hand in hand_result.hand_landmarks or []:
+                            kp = []
+                            for lm in hand:
+                                kp.extend([int(lm.x * 1000), int(lm.y * 1000), int(lm.z * 1000)])
+                            hands_payload.append({"kp": kp})
+                    except Exception as exc:  # noqa: BLE001
+                        log_meta(hands_error=str(exc))
                 boxes = [
                     box
                     for box in (pose_bbox(landmarks) for landmarks in result.pose_landmarks or [])
@@ -224,6 +256,7 @@ def main() -> None:
                             "w": review_w,
                             "h": review_h,
                             "poses": poses,
+                            "hands": hands_payload,
                             "tracks": [track.as_dict() for track in tracks],
                             "zones": zone_ids,
                         },
@@ -256,6 +289,8 @@ def main() -> None:
         if cap is not None:
             cap.release()
         detector.close()
+        if hands_detector is not None:
+            hands_detector.close()
         log_meta(status="stopped", camera_id=current_camera, people=0,
                  src_fps=0.0, proc_fps=0.0, inference_ms=0.0)
 
