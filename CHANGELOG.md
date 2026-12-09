@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.x — M10.1: нагрузка MJPEG
+
+### Добавлено
+- `scripts/load_mjpeg.mjs` и `npm run load:mjpeg`: N клиентов, кадры/с и МБ/с.
+- [docs/LOAD_TEST.md](docs/LOAD_TEST.md): результаты 3 и 5 клиентов на локальной машине.
+
 ## 0.5.x — M11: мобильная нижняя навигация
 
 ### Добавлено
