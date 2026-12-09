@@ -200,6 +200,10 @@ export class LiveBridge {
     this.send({ zones: this.zonesList() });
   }
 
+  setModelPath(path: string): void {
+    this.send({ model_path: path });
+  }
+
   private zonesList(): ZoneDef[] {
     try {
       return this.deps.zones?.(this.cameraId) ?? [];
@@ -460,6 +464,10 @@ export class WorkerPool {
 
   applyZones(): void {
     for (const bridge of this.bridges.values()) bridge.applyZones();
+  }
+
+  setModelPath(id: number, path: string): void {
+    this.bridge(id).setModelPath(path);
   }
 
   getStatus(): LiveStatus {

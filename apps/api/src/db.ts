@@ -476,6 +476,10 @@ export class Db {
     return this.one("SELECT * FROM captures WHERE id=?", id);
   }
 
+  deleteCapture(id: string): void {
+    this.run("DELETE FROM captures WHERE id=?", id);
+  }
+
   listCaptures(cameraId?: number): Row[] {
     return cameraId !== undefined
       ? this.rows("SELECT * FROM captures WHERE camera_id=? ORDER BY t0_ms DESC LIMIT 200", cameraId)

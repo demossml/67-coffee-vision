@@ -71,6 +71,7 @@ def main() -> None:
     cap = None
     current_url = None
     current_camera = commands.get("camera_id")
+    current_model = model_path
     src_n = 0
     src_t = time.monotonic()
     proc_n = 0
@@ -86,6 +87,21 @@ def main() -> None:
     try:
         while not commands.stopped():
             snapshot = commands.snapshot()
+            wanted_model = str(snapshot.get("model_path") or current_model)
+            if wanted_model != current_model and os.path.exists(wanted_model):
+                try:
+                    detector.close()
+                    detector = PoseDetector(
+                        model_path=wanted_model,
+                        num_poses=num_poses,
+                        min_detection=env_num("MIN_POSE_DETECTION_CONFIDENCE", 0.5),
+                        min_presence=env_num("MIN_POSE_PRESENCE_CONFIDENCE", 0.5),
+                        min_tracking=env_num("MIN_TRACKING_CONFIDENCE", 0.5),
+                    )
+                    current_model = wanted_model
+                    log_meta(status="connected", model_switched=wanted_model, camera_id=current_camera)
+                except Exception as exc:  # noqa: BLE001
+                    log_meta(error=f"model switch failed: {exc}", camera_id=current_camera)
             camera_id = snapshot["camera_id"]
             url = camera_urls.get(str(camera_id))
             if url is None:
@@ -191,7 +207,11 @@ def main() -> None:
                     for lm in landmarks:
                         kp.extend([int(lm.x * 1000), int(lm.y * 1000), int(getattr(lm, "visibility", 0) * 1000)])
                     poses.append({"tid": tid, "kp": kp})
-                ok_clean, clean_buf = cv2.imencode(".jpg", clean, [cv2.IMWRITE_JPEG_QUALITY, quality])
+                review_w = max(320, int(snapshot.get("review_width") or width))
+                review_h = max(180, int(snapshot.get("review_height") or height))
+                review_q = int(snapshot.get("review_jpeg_quality") or 70)
+                clean_review = cv2.resize(clean, (review_w, review_h), interpolation=cv2.INTER_AREA)
+                ok_clean, clean_buf = cv2.imencode(".jpg", clean_review, [cv2.IMWRITE_JPEG_QUALITY, review_q])
                 ok_burned, burned_buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, quality])
                 if ok_clean:
                     fid += 1
@@ -201,8 +221,8 @@ def main() -> None:
                             "fid": fid,
                             "ts_ms": int(now * 1000),
                             "wall_ms": int(time.time() * 1000),
-                            "w": width,
-                            "h": height,
+                            "w": review_w,
+                            "h": review_h,
                             "poses": poses,
                             "tracks": [track.as_dict() for track in tracks],
                             "zones": zone_ids,

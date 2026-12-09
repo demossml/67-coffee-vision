@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.x — MediaPipe: реестр моделей и hot-swap
+
+### Добавлено
+- `GET /api/v1/pose-models`: список `models/*.task` с размерами.
+- `POST /api/v1/sources/:id/pose-model`: переключение модели на лету через stdin (`model_path`), защита от path traversal.
+- Воркер пересоздаёт `PoseDetector` при смене файла и откатывается с ошибкой, не роняя поток.
+- Тест реестра и запрета чужого пути.
+
 ## 0.5.x — W1 UI: пауза, scrub, маркер, клип
 
 ### Добавлено

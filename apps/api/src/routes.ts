@@ -2,8 +2,8 @@
 import { execFile } from "node:child_process";
 import { loadavg } from "node:os";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, extname } from "node:path";
+import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, extname, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
 
@@ -35,6 +35,7 @@ import type { Config, RuntimeSettings } from "./config.js";
 import { newId, nowIso, type Db, type Row } from "./db.js";
 import type { JobRunner } from "./jobs.js";
 import { answerQuestion } from "./assistant.js";
+import { REPO_ROOT } from "./python.js";
 import { clipRange, extractClip } from "./clips.js";
 import { encodeJpegFrames } from "./captures.js";
 import { parseReceipts } from "./pos_import.js";
@@ -307,12 +308,28 @@ export function createV1(ctx: ApiContext): Hono {
       deleted.clips.push(id);
     }
 
+    const captures = expiredRows(db.listCaptures(), clipDays);
+    const deletedCaptures: string[] = [];
+    for (const capture of captures) {
+      const id = String(capture.id);
+      if (Number(capture.pinned) === 1) {
+        skipped.push({ id, reason: "закреплён" });
+        continue;
+      }
+      if (!dryRun) {
+        if (capture.mp4_key) blob.delete(String(capture.mp4_key));
+        if (capture.meta_key) blob.delete(String(capture.meta_key));
+        db.deleteCapture(id);
+      }
+      deletedCaptures.push(id);
+    }
+
     return c.json({
       ok: true,
       dry_run: dryRun,
       policy: { video_days: days, clip_days: clipDays },
-      candidates: { videos: videos.length, clips: clips.length },
-      deleted,
+      candidates: { videos: videos.length, clips: clips.length, captures: captures.length },
+      deleted: { ...deleted, captures: deletedCaptures },
       skipped,
     });
   });
@@ -489,6 +506,44 @@ export function createV1(ctx: ApiContext): Hono {
       items: frames.map((frame) => ({ fid: frame.fid, wall_ms: frame.wall_ms, ts_ms: frame.ts_ms, meta: frame.meta })),
       total: frames.length,
     });
+  });
+
+  v1.get("/pose-models", (c) => {
+    const dir = resolve(REPO_ROOT, "models");
+    const items = readdirSync(dir)
+      .filter((file) => file.endsWith(".task"))
+      .map((file) => ({ id: file.replace(/\.task$/, ""), file, path: `models/${file}`, bytes: statSync(resolve(dir, file)).size }));
+    return c.json({ items, total: items.length });
+  });
+
+  v1.post("/sources/:id/pose-model", async (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const body = (await c.req.json()) as { file?: string };
+    const file = String(body?.file ?? "");
+    if (!/^[\w.-]+\.task$/.test(file)) throw new ApiError(400, "Ожидается имя .task-файла");
+    const path = resolve(REPO_ROOT, "models", file);
+    if (!existsSync(path)) throw new ApiError(404, "Модель не найдена в models/");
+    if (!live.getStatusFor(id).running) throw new ApiError(409, "Камера не запущена");
+    live.setModelPath(id, path);
+    return c.json({ ok: true, source_id: id, file });
+  });
+
+  v1.post("/sources/:id/buffer/pin", async (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    let body: { from_ms?: number; ttl_ms?: number } = {};
+    try {
+      body = (await c.req.json()) as { from_ms?: number; ttl_ms?: number };
+    } catch {
+      /* тело не обязательно */
+    }
+    const status = live.getStatusFor(id);
+    const latest = live.bridge(id).ring.latest();
+    const from = body.from_ms ?? latest?.wall_ms ?? Date.now();
+    const ttl = Math.min(10 * 60 * 1000, Math.max(1000, body.ttl_ms ?? 10 * 60 * 1000));
+    live.bridge(id).ring.pin(from, ttl);
+    return c.json({ ok: true, pinned_from: from, ttl_ms: ttl, buffer: live.bridge(id).ring.stats(), running: status.running });
   });
 
   v1.post("/sources/:id/markers", jsonBody(MarkerCreateSchema), (c) => {

@@ -254,7 +254,7 @@ describe("Политика хранения", () => {
       policy: { video_days: number; clip_days: number };
     };
     expect(body.dry_run).toBe(true);
-    expect(body.candidates).toEqual({ videos: 0, clips: 0 });
+    expect(body.candidates).toEqual({ videos: 0, clips: 0, captures: 0 });
     expect(body.policy).toEqual({ video_days: 0, clip_days: 0 });
   });
 });
@@ -575,5 +575,46 @@ describe("Live Director API", () => {
       body: JSON.stringify({ seconds: 10 }),
     });
     expect(capture.status).toBe(422);
+  });
+});
+
+
+describe("buffer pin и retention captures", () => {
+  it("pin принимает from_ms и ttl", async () => {
+    const { app } = makeApp();
+    const res = await app.request("/api/v1/sources/1/buffer/pin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from_ms: 1000, ttl_ms: 5000 }),
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { ttl_ms: number }).ttl_ms).toBe(5000);
+  });
+
+  it("retention dry-run сообщает captures", async () => {
+    const { app } = makeApp();
+    const res = await app.request("/api/v1/maintenance/retention", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const body = (await res.json()) as { candidates: { captures: number } };
+    expect(body.candidates).toHaveProperty("captures");
+  });
+});
+
+describe("Реестр MediaPipe-моделей", () => {
+  it("перечисляет .task-файлы и отклоняет чужой путь", async () => {
+    const { app } = makeApp();
+    const list = (await (await app.request("/api/v1/pose-models")).json()) as {
+      items: { file: string }[];
+    };
+    expect(list.items.some((m) => m.file === "pose_landmarker_lite.task")).toBe(true);
+    const bad = await app.request("/api/v1/sources/1/pose-model", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file: "../secret.task" }),
+    });
+    expect(bad.status).toBe(400);
   });
 });
