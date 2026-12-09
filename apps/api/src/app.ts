@@ -9,14 +9,15 @@ import type { ApiContext } from "./routes.js";
 import { ApiError, createV1 } from "./routes.js";
 import { REPO_ROOT } from "./python.js";
 import { appendLog } from "./logger.js";
+import { mjpegResponse } from "./mjpeg.js";
 import { authCookie, authEnabled, forbiddenFor, isPublicPath, issueToken, readCookie, roleForPin, verifyToken } from "./auth.js";
 import { canWrite } from "./permissions.js";
 
 const DOCS_HTML = `<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><title>API 6.7 COFFEE VISION STUDIO</title>
+<html lang="ru"><head><meta charset="utf-8"><title>API EdgeVision Studio</title>
 <style>body{font-family:ui-sans-serif,system-ui;margin:2rem;color:#1B1A17;background:#F6F3EE}
 code{background:#fff;padding:2px 6px;border-radius:4px}h1{color:#002FA7}li{margin:4px 0}</style></head>
-<body><h1>6.7 COFFEE VISION STUDIO — API v1</h1>
+<body><h1>EdgeVision Studio — API v1</h1>
 <p>Базовый префикс: <code>/api/v1</code></p>
 <ul>
 <li><code>GET /api/v1/health</code></li>
@@ -102,49 +103,7 @@ export function createApp(ctx: ApiContext): Hono {
     return c.json(live.getStatus());
   });
   app.get("/stream", (c) =>
-    new Response(
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          let lastSeq = -1;
-          let closed = false;
-          const tick = (): void => {
-            if (closed) return;
-            const jpeg = live.getJpeg();
-            const seq = live.getSeq();
-            if (jpeg && seq !== lastSeq) {
-              lastSeq = seq;
-              controller.enqueue(
-                Buffer.concat([
-                  Buffer.from("--frame\r\nContent-Type: image/jpeg\r\n\r\n"),
-                  jpeg,
-                  Buffer.from("\r\n"),
-                ]),
-              );
-            }
-          };
-          const timer = setInterval(
-            tick,
-            Math.max(1000 / Math.max(1, config.settings.streamMaxFps), 10),
-          );
-          const close = (): void => {
-            closed = true;
-            clearInterval(timer);
-            try {
-              controller.close();
-            } catch {
-              /* уже закрыт */
-            }
-          };
-          c.req.raw.signal.addEventListener("abort", close);
-        },
-      }) as unknown as BodyInit,
-      {
-        headers: {
-          "Content-Type": "multipart/x-mixed-replace; boundary=frame",
-          "Cache-Control": "no-store",
-        },
-      },
-    ),
+    mjpegResponse(() => ({ jpeg: live.getJpeg(), seq: live.getSeq() }), config.settings.streamMaxFps, c.req.raw.signal),
   );
 
   const webDist = join(REPO_ROOT, "apps", "web", "dist");
@@ -160,7 +119,7 @@ export function createApp(ctx: ApiContext): Hono {
   } else {
     app.get("/", (c) =>
       c.json({
-        product: "6.7 COFFEE VISION STUDIO",
+        product: "EdgeVision Studio",
         mode: "local",
         message: "Studio не собрана: npm run build (turbo)",
         api: "/api/v1/health",

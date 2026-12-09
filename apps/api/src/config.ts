@@ -1,5 +1,5 @@
 /** Конфигурация Engine (TypeScript): env + runtime-настройки. */
-import { DEFAULTS, SETTING_RANGES } from "@67coffee/shared";
+import { DEFAULTS, SETTING_RANGES } from "@edgevision/shared";
 
 function envInt(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -27,6 +27,21 @@ export interface RuntimeSettings {
   processWidth: number;
   processHeight: number;
   streamMaxFps: number;
+  numPoses: number;
+  minDetection: number;
+  minPresence: number;
+  minTracking: number;
+  numHands: number;
+  handMinDetection: number;
+  handMinPresence: number;
+  handMinTracking: number;
+  delegate: "CPU" | "GPU";
+  eventDwellMs: number;
+  eventDebounceMs: number;
+  hysteresisIn: number;
+  hysteresisOut: number;
+  eventCooldownMs: number;
+  eventMergeGapMs: number;
   videoRetentionDays: number;
   clipRetentionDays: number;
   poseOverlay: boolean;
@@ -42,6 +57,7 @@ export class Config {
   readonly maxWorkerRssMb = envInt("WORKER_MAX_RSS_MB", 1500);
   readonly ringSeconds = Math.min(120, Math.max(30, envInt("RING_SECONDS", DEFAULTS.ring_seconds)));
   readonly ringMaxMb = Math.min(512, Math.max(32, envInt("RING_MAX_MB", DEFAULTS.ring_max_mb)));
+  readonly ringTotalMb = Math.min(2048, Math.max(64, envInt("RING_TOTAL_MB", 256)));
   readonly minDetection = envFloat("MIN_POSE_DETECTION_CONFIDENCE", 0.5);
   readonly minPresence = envFloat("MIN_POSE_PRESENCE_CONFIDENCE", 0.5);
   readonly minTracking = envFloat("MIN_TRACKING_CONFIDENCE", 0.5);
@@ -59,6 +75,21 @@ export class Config {
     processWidth: envInt("PROCESS_WIDTH", DEFAULTS.process_width),
     processHeight: envInt("PROCESS_HEIGHT", DEFAULTS.process_height),
     streamMaxFps: envFloat("STREAM_MAX_FPS", DEFAULTS.stream_max_fps),
+    numPoses: envInt("NUM_POSES", 2),
+    minDetection: envFloat("MIN_POSE_DETECTION_CONFIDENCE", 0.5),
+    minPresence: envFloat("MIN_POSE_PRESENCE_CONFIDENCE", 0.5),
+    minTracking: envFloat("MIN_TRACKING_CONFIDENCE", 0.5),
+    numHands: envInt("NUM_HANDS", 2),
+    handMinDetection: envFloat("HAND_MIN_DETECTION_CONFIDENCE", 0.5),
+    handMinPresence: envFloat("HAND_MIN_PRESENCE_CONFIDENCE", 0.5),
+    handMinTracking: envFloat("HAND_MIN_TRACKING_CONFIDENCE", 0.5),
+    delegate: (process.env.MP_DELEGATE === "GPU" ? "GPU" : "CPU") as "CPU" | "GPU",
+    eventDwellMs: envInt("EVENT_DWELL_MS", 60_000),
+    eventDebounceMs: envInt("EVENT_DEBOUNCE_MS", 5_000),
+    hysteresisIn: envInt("EVENT_HYSTERESIS_IN", 2),
+    hysteresisOut: envInt("EVENT_HYSTERESIS_OUT", 4),
+    eventCooldownMs: envInt("EVENT_COOLDOWN_MS", 0),
+    eventMergeGapMs: envInt("EVENT_MERGE_GAP_MS", 0),
     videoRetentionDays: envInt("RETENTION_VIDEO_DAYS", DEFAULTS.retention_video_days),
     clipRetentionDays: envInt("RETENTION_CLIP_DAYS", DEFAULTS.retention_clip_days),
     poseOverlay: DEFAULTS.pose_overlay,
@@ -108,6 +139,15 @@ export class Config {
         clamp("retention_clip_days", Number(values.retention_clip_days)),
       );
     }
+    if (values.num_poses !== undefined) this.settings.numPoses = Math.round(Number(values.num_poses));
+    if (values.min_detection !== undefined) this.settings.minDetection = Number(values.min_detection);
+    if (values.min_presence !== undefined) this.settings.minPresence = Number(values.min_presence);
+    if (values.min_tracking !== undefined) this.settings.minTracking = Number(values.min_tracking);
+    if (values.num_hands !== undefined) this.settings.numHands = Math.round(Number(values.num_hands));
+    if (values.hand_min_detection !== undefined) this.settings.handMinDetection = Number(values.hand_min_detection);
+    if (values.hand_min_presence !== undefined) this.settings.handMinPresence = Number(values.hand_min_presence);
+    if (values.hand_min_tracking !== undefined) this.settings.handMinTracking = Number(values.hand_min_tracking);
+    if (values.delegate === "GPU" || values.delegate === "CPU") this.settings.delegate = values.delegate;
     set("poseOverlay", (v) => ["1", "true", "yes", "on"].includes(v.toLowerCase()));
     set("showPoints", (v) => ["1", "true", "yes", "on"].includes(v.toLowerCase()));
   }

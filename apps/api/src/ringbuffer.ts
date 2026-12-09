@@ -87,3 +87,11 @@ export class RingBuffer {
     };
   }
 }
+
+
+/** Делит общий бюджет RAM между камерами, не опускаясь ниже 32 МБ. */
+export function allocateRingMb(totalMb: number, cameras: number): number {
+  const safeCameras = Math.max(1, Math.floor(cameras));
+  const safeTotal = Math.max(32, Math.floor(totalMb));
+  return Math.max(32, Math.floor(safeTotal / safeCameras));
+}

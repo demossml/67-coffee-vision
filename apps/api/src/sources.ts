@@ -12,8 +12,6 @@ export interface SourceRow {
 }
 
 export function seedSources(db: Db, config: Config): void {
-  const existing = db.rows<{ id: number }>("SELECT id FROM sources");
-  if (existing.length > 0) return;
   for (const id of Object.keys(config.cameraUrls).map(Number)) {
     db.run(
       "INSERT OR IGNORE INTO sources (id, name, url_ref, kind, enabled, created_at) VALUES (?,?,?,?,?,?)",

@@ -4,11 +4,14 @@ import { loadavg } from "node:os";
 import { resolve } from "node:path";
 
 import type { Config } from "./config.js";
-import { RingBuffer, type RingFrame } from "./ringbuffer.js";
+import { FrameParser } from "./frame_parser.js";
+import { InteractionEngine } from "./interaction_engine.js";
+import { ObjectTracker } from "./object_tracker.js";
+import { allocateRingMb, RingBuffer, type RingFrame } from "./ringbuffer.js";
 import { pythonBin, REPO_ROOT, toolPath } from "./python.js";
 
 const META_PREFIX = "#META#";
-const FRAME_HEADER = 4;
+
 const STALE_FRAME_MS = 15_000;
 const WATCHDOG_INTERVAL_MS = 3_000;
 
@@ -47,6 +50,7 @@ export interface LiveDeps {
   zones?: (cameraId: number) => ZoneDef[];
   onZone?: (cameraId: number, zoneId: string, present: boolean) => void;
   onTracks?: (cameraId: number, tracks: Track[]) => void;
+  onInteractions?: (cameraId: number, events: unknown[]) => void;
 }
 
 export interface LiveStatus {
@@ -70,7 +74,7 @@ export interface LiveStatus {
 
 export class LiveBridge {
   private child: ChildProcessWithoutNullStreams | null = null;
-  private stdoutBuf = Buffer.alloc(0);
+  private readonly parser = new FrameParser(8 * 1024 * 1024);
   private stderrBuf = "";
   private latest: Buffer | null = null;
   private seq = 0;
@@ -85,6 +89,8 @@ export class LiveBridge {
   private startedAt: number | null = null;
   private watchdog: NodeJS.Timeout | null = null;
   readonly ring: RingBuffer;
+  private readonly objectTracker = new ObjectTracker();
+  private readonly interactionEngine = new InteractionEngine();
 
   private readonly zoneInside = new Set<string>();
   private readonly zoneEnter = new Map<string, number>();
@@ -94,8 +100,12 @@ export class LiveBridge {
     private readonly config: Config,
     private readonly cameraId: number = 1,
     private readonly deps: LiveDeps = {},
+    ringMaxMb?: number,
   ) {
-    this.ring = new RingBuffer(config.ringSeconds * 1000, config.ringMaxMb * 1024 * 1024);
+    this.ring = new RingBuffer(
+      config.ringSeconds * 1000,
+      (ringMaxMb ?? config.ringMaxMb) * 1024 * 1024,
+    );
   }
 
   ringFrame(fid: number): RingFrame | undefined {
@@ -108,6 +118,11 @@ export class LiveBridge {
 
   getSeq(): number {
     return this.seq;
+  }
+
+  latestMeta(): Record<string, unknown> | null {
+    const meta = this.ring.latest()?.meta;
+    return meta && typeof meta === "object" ? (meta as Record<string, unknown>) : null;
   }
 
   getTracks(): { items: Track[]; ts: number | null } {
@@ -129,10 +144,15 @@ export class LiveBridge {
       CAMERA_URLS: JSON.stringify(this.config.cameraUrls),
       CAMERA_ID: String(this.cameraId),
       MODEL_PATH: resolve(REPO_ROOT, this.config.modelPath),
-      NUM_POSES: String(this.config.numPoses),
-      MIN_DETECTION: String(this.config.minDetection),
-      MIN_PRESENCE: String(this.config.minPresence),
-      MIN_TRACKING: String(this.config.minTracking),
+      NUM_POSES: String(this.config.settings.numPoses),
+      MIN_DETECTION: String(this.config.settings.minDetection),
+      MIN_PRESENCE: String(this.config.settings.minPresence),
+      MIN_TRACKING: String(this.config.settings.minTracking),
+      NUM_HANDS: String(this.config.settings.numHands),
+      HAND_MIN_DETECTION: String(this.config.settings.handMinDetection),
+      HAND_MIN_PRESENCE: String(this.config.settings.handMinPresence),
+      HAND_MIN_TRACKING: String(this.config.settings.handMinTracking),
+      MP_DELEGATE: this.config.settings.delegate,
       ...this.workerEnv(),
     };
     const child = spawn(pythonBin(), [toolPath("stream_worker.py")], {
@@ -272,7 +292,7 @@ export class LiveBridge {
         if (this.zoneInside.has(zoneId)) continue;
         const streak = (this.zoneEnter.get(zoneId) ?? 0) + 1;
         this.zoneEnter.set(zoneId, streak);
-        if (streak >= 2) {
+        if (streak >= this.config.settings.hysteresisIn) {
           this.zoneInside.add(zoneId);
           this.zoneEnter.set(zoneId, 0);
           this.deps.onZone?.(this.cameraId, zoneId, true);
@@ -280,7 +300,7 @@ export class LiveBridge {
       } else if (this.zoneInside.has(zoneId)) {
         const streak = (this.zoneExit.get(zoneId) ?? 0) + 1;
         this.zoneExit.set(zoneId, streak);
-        if (streak >= 4) {
+        if (streak >= this.config.settings.hysteresisOut) {
           this.zoneInside.delete(zoneId);
           this.zoneExit.set(zoneId, 0);
           this.deps.onZone?.(this.cameraId, zoneId, false);
@@ -311,6 +331,15 @@ export class LiveBridge {
       jpeg_quality: s.streamJpegQuality,
       pose_overlay: s.poseOverlay,
       show_points: s.showPoints,
+      num_poses: s.numPoses,
+      min_detection: s.minDetection,
+      min_presence: s.minPresence,
+      min_tracking: s.minTracking,
+      num_hands: s.numHands,
+      hand_min_detection: s.handMinDetection,
+      hand_min_presence: s.handMinPresence,
+      hand_min_tracking: s.handMinTracking,
+      delegate: s.delegate,
     };
   }
 
@@ -324,37 +353,59 @@ export class LiveBridge {
   }
 
   private onStdout(chunk: Buffer): void {
-    this.stdoutBuf = Buffer.concat([this.stdoutBuf, chunk]);
-    while (this.stdoutBuf.length >= FRAME_HEADER) {
-      const size = this.stdoutBuf.readUInt32BE(0);
-      if (this.stdoutBuf.length < FRAME_HEADER + size) break;
-      const payload = this.stdoutBuf.subarray(FRAME_HEADER, FRAME_HEADER + size);
-      this.stdoutBuf = this.stdoutBuf.subarray(FRAME_HEADER + size);
-      const parsed = this.parsePayload(payload);
-      this.latest = parsed.jpeg;
-      const frameFid = parsed.header?.fid ?? this.seq + 1;
-      const wallMs = parsed.header?.wall_ms ?? Date.now();
-      this.ring.push({
-        fid: frameFid,
-        ts_ms: parsed.header?.ts_ms ?? Date.now(),
-        wall_ms: wallMs,
-        jpeg: parsed.clean,
-        meta: parsed.header ?? null,
-      });
-      if (parsed.header) {
-        if (Array.isArray(parsed.header.tracks)) this.latestTracks = parsed.header.tracks;
-        if (typeof parsed.header.ts_ms === "number") this.latestFrameTs = parsed.header.ts_ms;
-        const now = Date.now();
-        if (this.latestTracks.length > 0 && now - this.lastTrackPersist > 1000) {
-          this.lastTrackPersist = now;
-          this.deps.onTracks?.(this.cameraId, this.latestTracks);
-        }
+    for (const payload of this.parser.push(chunk)) this.handlePayload(payload);
+  }
+
+  private handlePayload(payload: Buffer): void {
+    const parsed = this.parsePayload(payload);
+    this.latest = parsed.jpeg;
+    const frameFid = parsed.header?.fid ?? this.seq + 1;
+    const wallMs = parsed.header?.wall_ms ?? Date.now();
+    this.ring.push({
+      fid: frameFid,
+      ts_ms: parsed.header?.ts_ms ?? Date.now(),
+      wall_ms: wallMs,
+      jpeg: parsed.clean,
+      meta: parsed.header ?? null,
+    });
+    if (parsed.header) {
+      if (Array.isArray(parsed.header.tracks)) this.latestTracks = parsed.header.tracks;
+      const rawObjects = (parsed.header as { objects?: Array<{ label: string; score: number; bbox: number[] }> }).objects;
+      if (Array.isArray(rawObjects)) {
+        const tracked = this.objectTracker.update(
+          rawObjects.map((item) => ({
+            label: item.label,
+            score: item.score,
+            bbox: [item.bbox[0], item.bbox[1], item.bbox[0] + item.bbox[2], item.bbox[1] + item.bbox[3]],
+          })),
+          wallMs,
+        );
+        const normalized = tracked.map((track: { id: string; label: string; score: number; bbox: number[]; misses: number }) => ({
+          id: track.id, label: track.label, score: track.score, bbox: track.bbox, misses: track.misses,
+        }));
+        (parsed.header as { objects?: unknown }).objects = normalized;
+        const hands = Array.isArray((parsed.header as { hands?: unknown[] }).hands)
+          ? ((parsed.header as { hands: Array<{ kp: number[] }> }).hands)
+          : [];
+        const interactions = this.interactionEngine.update(
+          wallMs,
+          normalized.map((t) => ({ id: t.id, label: t.label, score: t.score, bbox: t.bbox as [number, number, number, number] })),
+          hands,
+        );
+        (parsed.header as { interactions?: unknown }).interactions = interactions;
+        if (interactions.length > 0) this.deps.onInteractions?.(this.cameraId, interactions);
       }
-      this.seq += 1;
-      this.lastFrameAt = Date.now();
-      this.metrics.tracks = this.latestTracks.filter((t) => t.confirmed).length;
-      if (this.metrics.error) this.metrics.error = null;
+      if (typeof parsed.header.ts_ms === "number") this.latestFrameTs = parsed.header.ts_ms;
+      const now = Date.now();
+      if (this.latestTracks.length > 0 && now - this.lastTrackPersist > 1000) {
+        this.lastTrackPersist = now;
+        this.deps.onTracks?.(this.cameraId, this.latestTracks);
+      }
     }
+    this.seq += 1;
+    this.lastFrameAt = Date.now();
+    this.metrics.tracks = this.latestTracks.filter((t) => t.confirmed).length;
+    if (this.metrics.error) this.metrics.error = null;
   }
 
   /** Разбор [длина JSON][JSON][JPEG]; при ошибке считаем payload целиком JPEG. */
@@ -426,7 +477,11 @@ export class WorkerPool {
   bridge(id: number): LiveBridge {
     let bridge = this.bridges.get(id);
     if (!bridge) {
-      bridge = new LiveBridge(this.config, id, this.deps);
+      const perCamera = allocateRingMb(
+        this.config.ringTotalMb,
+        Object.keys(this.config.cameraUrls).length,
+      );
+      bridge = new LiveBridge(this.config, id, this.deps, perCamera);
       this.bridges.set(id, bridge);
     }
     return bridge;
@@ -484,6 +539,10 @@ export class WorkerPool {
 
   getSeq(id?: number): number {
     return this.bridge(id ?? this.primaryId).getSeq();
+  }
+
+  latestMeta(id?: number): Record<string, unknown> | null {
+    return this.bridges.get(id ?? this.primaryId)?.latestMeta() ?? null;
   }
 
   getTracks(id?: number): { items: Track[]; ts: number | null } {

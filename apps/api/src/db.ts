@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { DEFAULT_CLASSES } from "@67coffee/shared";
+import { DEFAULT_CLASSES } from "@edgevision/shared";
 
 import { runMigrations } from "./migrate.js";
 
@@ -440,6 +440,24 @@ export class Db {
       );
     }
     return this.one("SELECT * FROM zones WHERE id=?", id)!;
+  }
+
+  insertInteraction(row: Row): Row {
+    const id = String(row.id ?? newId("int_"));
+    this.run(
+      `INSERT INTO interaction_events (id, camera_id, object_id, label, type, status, confidence, ts_ms, from_json, to_json, states_json, fid, fid_before, fid_after, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, row.camera_id, row.object_id, row.label, row.type, row.status,
+      row.confidence ?? null, row.ts_ms, JSON.stringify(row.from ?? null), JSON.stringify(row.to ?? null),
+      JSON.stringify(row.states ?? []), row.fid ?? null, row.fid_before ?? null, row.fid_after ?? null, nowIso(),
+    );
+    return this.one("SELECT * FROM interaction_events WHERE id=?", id)!;
+  }
+
+  listInteractions(cameraId?: number, limit = 200): Row[] {
+    return cameraId !== undefined
+      ? this.rows("SELECT * FROM interaction_events WHERE camera_id=? ORDER BY ts_ms DESC LIMIT ?", cameraId, limit)
+      : this.rows("SELECT * FROM interaction_events ORDER BY ts_ms DESC LIMIT ?", limit);
   }
 
   insertMarker(row: Row): Row {

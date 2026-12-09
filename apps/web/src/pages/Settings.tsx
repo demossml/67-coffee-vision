@@ -18,6 +18,15 @@ type Form = {
   process_height: number;
   stream_max_fps: number;
   retention_video_days: number;
+  num_poses: number;
+  min_detection: number;
+  min_presence: number;
+  min_tracking: number;
+  num_hands: number;
+  hand_min_detection: number;
+  hand_min_presence: number;
+  hand_min_tracking: number;
+  delegate: "CPU" | "GPU";
   retention_clip_days: number;
   pose_overlay: boolean;
   show_points: boolean;
@@ -31,6 +40,15 @@ function fromSettings(s: RuntimeSettings): Form {
     process_height: s.process_height,
     stream_max_fps: s.stream_max_fps,
     retention_video_days: s.retention_video_days ?? 0,
+    num_poses: s.num_poses ?? 2,
+    min_detection: s.min_detection ?? 0.5,
+    min_presence: s.min_presence ?? 0.5,
+    min_tracking: s.min_tracking ?? 0.5,
+    num_hands: s.num_hands ?? 2,
+    hand_min_detection: s.hand_min_detection ?? 0.5,
+    hand_min_presence: s.hand_min_presence ?? 0.5,
+    hand_min_tracking: s.hand_min_tracking ?? 0.5,
+    delegate: (s.delegate as "CPU" | "GPU") ?? "CPU",
     retention_clip_days: s.retention_clip_days ?? 0,
     pose_overlay: s.pose_overlay ?? true,
     show_points: s.show_points ?? true,
@@ -112,6 +130,15 @@ export default function SettingsPage() {
         process_height: form.process_height,
         stream_max_fps: form.stream_max_fps,
         retention_video_days: form.retention_video_days,
+        num_poses: form.num_poses,
+        min_detection: form.min_detection,
+        min_presence: form.min_presence,
+        min_tracking: form.min_tracking,
+        num_hands: form.num_hands,
+        hand_min_detection: form.hand_min_detection,
+        hand_min_presence: form.hand_min_presence,
+        hand_min_tracking: form.hand_min_tracking,
+        delegate: form.delegate,
         retention_clip_days: form.retention_clip_days,
         pose_overlay: form.pose_overlay,
         show_points: form.show_points,

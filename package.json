@@ -1,5 +1,5 @@
 {
-  "name": "67-coffee-vision",
+  "name": "edgevision-studio",
   "private": true,
   "version": "0.5.0",
   "type": "module",
@@ -12,7 +12,7 @@
     "dev": "turbo run dev",
     "start": "node apps/api/dist/index.js",
     "typecheck": "turbo run build",
-    "test": "npm run test -w @67coffee/api",
+    "test": "npm run test -w @edgevision/api",
     "test:e2e": "playwright test",
     "load:mjpeg": "node scripts/load_mjpeg.mjs"
   },

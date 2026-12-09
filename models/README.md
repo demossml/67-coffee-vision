@@ -1,12 +1,16 @@
-# Модели
+# MediaPipe models for EdgeVision Studio
 
-## pose_landmarker_lite.task
+Place official MediaPipe Tasks models here:
 
-MediaPipe Pose Landmarker Lite (float16, ~5.8 МБ).
+| File | Purpose | Required |
+|------|---------|----------|
+| `pose_landmarker_lite.task` | Pose (33 landmarks) | Yes |
+| `hand_landmarker.task` | Hands | Recommended |
+| `face_landmarker.task` | Face landmarks | Optional |
 
-- Источник: https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
-- Документация: https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker
-- Назначение: 33 ключевые точки тела на кадре.
+Download links (Google):
+- Pose Lite: https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
+- Hand: https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+- Face: https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
 
-Бинарный файл **не хранится в Git** (см. `.gitignore`). Скачивается скриптом
-`./scripts/setup.sh`. Если модель не скачалась — запустите его повторно.
+`scripts/setup.sh` downloads the required ones automatically when missing.

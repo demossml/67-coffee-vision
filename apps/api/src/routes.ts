@@ -7,7 +7,7 @@ import { dirname, extname, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
 
-import { PRODUCT, SETTING_RANGES, validAspect } from "@67coffee/shared";
+import { PRODUCT, SETTING_RANGES, validAspect } from "@edgevision/shared";
 import { Hono } from "hono";
 import {
   AnnotationCreateSchema,
@@ -41,8 +41,10 @@ import { encodeJpegFrames } from "./captures.js";
 import { parseReceipts } from "./pos_import.js";
 import { classCoverage, splitByVideo } from "./datasets.js";
 import { expiredRows } from "./retention.js";
+import { mjpegResponse } from "./mjpeg.js";
 import { suggestMatch } from "./reconcile.js";
 import { summarizeReconciliation } from "./reports.js";
+import { buildStory } from "./story.js";
 import type { WorkerPool } from "./live.js";
 import {
   deleteSource,
@@ -83,56 +85,27 @@ function settingsPayload(s: RuntimeSettings): Record<string, unknown> {
     stream_max_fps: s.streamMaxFps,
     retention_video_days: s.videoRetentionDays,
     retention_clip_days: s.clipRetentionDays,
+    num_poses: s.numPoses,
+    min_detection: s.minDetection,
+    min_presence: s.minPresence,
+    min_tracking: s.minTracking,
+    num_hands: s.numHands,
+    hand_min_detection: s.handMinDetection,
+    hand_min_presence: s.handMinPresence,
+    hand_min_tracking: s.handMinTracking,
+    delegate: s.delegate,
+    event_dwell_ms: s.eventDwellMs,
+    event_debounce_ms: s.eventDebounceMs,
+    hysteresis_in: s.hysteresisIn,
+    hysteresis_out: s.hysteresisOut,
+    event_cooldown_ms: s.eventCooldownMs,
+    event_merge_gap_ms: s.eventMergeGapMs,
     pose_overlay: s.poseOverlay,
     show_points: s.showPoints,
     limits: Object.fromEntries(
       Object.entries(SETTING_RANGES).map(([k, r]) => [k, [r.min, r.max]]),
     ),
   };
-}
-
-function mjpegResponse(
-  getFrame: () => { jpeg: Buffer | null; seq: number },
-  fps: number,
-  signal: AbortSignal,
-): Response {
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      let lastSeq = -1;
-      let closed = false;
-      const tick = (): void => {
-        if (closed) return;
-        const { jpeg, seq } = getFrame();
-        if (jpeg && seq !== lastSeq) {
-          lastSeq = seq;
-          controller.enqueue(
-            Buffer.concat([
-              Buffer.from("--frame\r\nContent-Type: image/jpeg\r\n\r\n"),
-              jpeg,
-              Buffer.from("\r\n"),
-            ]),
-          );
-        }
-      };
-      const timer = setInterval(tick, Math.max(1000 / Math.max(1, fps), 10));
-      const close = (): void => {
-        closed = true;
-        clearInterval(timer);
-        try {
-          controller.close();
-        } catch {
-          /* уже закрыт */
-        }
-      };
-      signal.addEventListener("abort", close);
-    },
-  });
-  return new Response(body as unknown as BodyInit, {
-    headers: {
-      "Content-Type": "multipart/x-mixed-replace; boundary=frame",
-      "Cache-Control": "no-store",
-    },
-  });
 }
 
 function fractionToNumber(value: string | undefined): number | null {
@@ -476,6 +449,62 @@ export function createV1(ctx: ApiContext): Hono {
     if (!jpeg) throw new ApiError(404, "Кадр ещё не получен");
     return new Response(new Uint8Array(jpeg), {
       headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" },
+    });
+  });
+
+  v1.get("/sources/:id/interactions", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const meta = live.latestMeta(id) ?? {};
+    const items = Array.isArray(meta.interactions) ? meta.interactions : [];
+    return c.json({ camera_id: id, items, total: items.length });
+  });
+
+  v1.get("/interactions/history", (c) => {
+    const raw = c.req.query("camera_id");
+    const items = db.listInteractions(raw ? Number(raw) : undefined, Number(c.req.query("limit")) || 200);
+    return c.json({ items, total: items.length });
+  });
+
+  v1.get("/sources/:id/story", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const minutes = Math.min(120, Math.max(1, Number(c.req.query("minutes")) || 10));
+    const from = Date.now() - minutes * 60_000;
+    const events = db.rows<{
+      id: string; type: string; ts_utc: string | null; duration_ms: number | null; payload_json: string | null;
+    }>("SELECT id, type, ts_utc, duration_ms, payload_json FROM events WHERE camera_id=? AND ts_utc>=? ORDER BY ts_utc ASC LIMIT 500",
+      id, new Date(from).toISOString());
+    const st = live.getStatusFor(id);
+    const interactionEvents = db
+      .listInteractions(id, 100)
+      .filter((row) => Number(row.ts_ms) >= from)
+      .reverse()
+      .map((row) => ({
+        type: String(row.type),
+        label: String(row.label),
+        status: String(row.status),
+        confidence: row.confidence as number | null,
+        ts_ms: Number(row.ts_ms),
+      }));
+    const meta = live.latestMeta(id) ?? {};
+    const hands = Array.isArray(meta.hands) ? meta.hands.length : 0;
+    const tracks = Array.isArray(meta.tracks) ? meta.tracks.length : 0;
+    const interactions = Array.isArray(meta.interactions)
+      ? (meta.interactions as { label?: string }[]).map((item) => String(item.label ?? "object"))
+      : [];
+    const objects = Array.isArray(meta.objects)
+      ? (meta.objects as { label?: string }[]).map((item) => String(item.label ?? "object"))
+      : [];
+    return c.json({
+      camera_id: id,
+      minutes,
+      people: st.people,
+      hands,
+      tracks,
+      objects,
+      interactions,
+      ...buildStory(events, { people: st.people, hands, tracks, objects, interactions, interactionEvents }),
     });
   });
 
@@ -1378,6 +1407,21 @@ export function createV1(ctx: ApiContext): Hono {
     if (body.stream_max_fps !== undefined) next.streamMaxFps = body.stream_max_fps;
     if (body.retention_video_days !== undefined) next.videoRetentionDays = body.retention_video_days;
     if (body.retention_clip_days !== undefined) next.clipRetentionDays = body.retention_clip_days;
+    if (body.num_poses !== undefined) next.numPoses = body.num_poses;
+    if (body.min_detection !== undefined) next.minDetection = body.min_detection;
+    if (body.min_presence !== undefined) next.minPresence = body.min_presence;
+    if (body.min_tracking !== undefined) next.minTracking = body.min_tracking;
+    if (body.num_hands !== undefined) next.numHands = body.num_hands;
+    if (body.hand_min_detection !== undefined) next.handMinDetection = body.hand_min_detection;
+    if (body.hand_min_presence !== undefined) next.handMinPresence = body.hand_min_presence;
+    if (body.hand_min_tracking !== undefined) next.handMinTracking = body.hand_min_tracking;
+    if (body.delegate !== undefined) next.delegate = body.delegate;
+    if (body.event_dwell_ms !== undefined) next.eventDwellMs = body.event_dwell_ms;
+    if (body.event_debounce_ms !== undefined) next.eventDebounceMs = body.event_debounce_ms;
+    if (body.hysteresis_in !== undefined) next.hysteresisIn = body.hysteresis_in;
+    if (body.hysteresis_out !== undefined) next.hysteresisOut = body.hysteresis_out;
+    if (body.event_cooldown_ms !== undefined) next.eventCooldownMs = body.event_cooldown_ms;
+    if (body.event_merge_gap_ms !== undefined) next.eventMergeGapMs = body.event_merge_gap_ms;
     if (body.pose_overlay !== undefined) next.poseOverlay = body.pose_overlay;
     if (body.show_points !== undefined) next.showPoints = body.show_points;
 
@@ -1390,6 +1434,12 @@ export function createV1(ctx: ApiContext): Hono {
 
     config.settings = next;
     live.applySettings();
+    const modelKeys = ["num_poses", "min_detection", "min_presence", "min_tracking", "num_hands", "hand_min_detection", "hand_min_presence", "hand_min_tracking", "delegate"];
+    if (Object.keys(body).some((key) => modelKeys.includes(key))) {
+      for (const source of listSources(db)) {
+        if (live.getStatusFor(source.id).running) live.restart(source.id);
+      }
+    }
 
     const persisted: Record<string, unknown> = {};
     for (const [apiKey, value] of Object.entries(body)) {

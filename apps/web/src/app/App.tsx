@@ -35,9 +35,6 @@ import Events from "@/pages/Events";
 import SettingsPage from "@/pages/Settings";
 import Cameras from "@/pages/Cameras";
 import Zones from "@/pages/Zones";
-import Receipts from "@/pages/Receipts";
-import Reconciliation from "@/pages/Reconciliation";
-import Shifts from "@/pages/Shifts";
 import Alerts from "@/pages/Alerts";
 import ActiveLearning from "@/pages/ActiveLearning";
 
@@ -55,11 +52,8 @@ const NAV = [
   { to: "/assistant", label: "AI-помощник", icon: Sparkles },
   { to: "/cameras", label: "Камеры", icon: Video },
   { to: "/zones", label: "Зоны", icon: PenTool },
-  { to: "/receipts", label: "Чеки", icon: Database },
-  { to: "/reconciliation", label: "Сверка", icon: Activity },
-  { to: "/shifts", label: "Смены", icon: BarChart3 },
   { to: "/alerts", label: "Уведомления", icon: Activity },
-  { to: "/review", label: "Очередь проверки", icon: PenTool },
+  { to: "/review", label: "Активное обучение", icon: PenTool },
   { to: "/settings", label: "Настройки", icon: SettingsIcon },
 ];
 
@@ -86,7 +80,7 @@ function LoginGate() {
           }
         }}
       >
-        <div className="text-sm font-semibold tracking-wide text-primary">6.7 COFFEE VISION STUDIO</div>
+        <div className="text-sm font-semibold tracking-wide text-primary">EdgeVision Studio</div>
         <p className="text-xs text-muted-foreground">Введите PIN для локального доступа.</p>
         <input
           type="password"
@@ -147,7 +141,7 @@ export default function App() {
 
       <header className="flex items-center justify-between border-b bg-card/80 px-4 py-3 backdrop-blur md:hidden">
         <div>
-          <div className="text-sm font-semibold tracking-wide text-primary">6.7 COFFEE</div>
+          <div className="text-sm font-semibold tracking-wide text-primary">EdgeVision Studio</div>
           <div className="text-[11px] text-muted-foreground">VISION STUDIO</div>
         </div>
         <Button variant="ghost" size="icon" aria-label="Меню" onClick={() => setOpen((v) => !v)}>
@@ -163,7 +157,7 @@ export default function App() {
 
       <aside className="hidden w-56 shrink-0 flex-col border-r bg-card md:flex">
         <div className="px-5 py-5">
-          <div className="text-sm font-semibold tracking-wide text-primary">6.7 COFFEE</div>
+          <div className="text-sm font-semibold tracking-wide text-primary">EdgeVision Studio</div>
           <div className="mt-0.5 text-[11px] text-muted-foreground">VISION STUDIO</div>
         </div>
         <Separator />
@@ -188,9 +182,6 @@ export default function App() {
           <Route path="/events" element={<Events />} />
           <Route path="/cameras" element={<Cameras />} />
           <Route path="/zones" element={<Zones />} />
-          <Route path="/receipts" element={<Receipts />} />
-          <Route path="/reconciliation" element={<Reconciliation />} />
-          <Route path="/shifts" element={<Shifts />} />
           <Route path="/alerts" element={<Alerts />} />
           <Route path="/review" element={<ActiveLearning />} />
           <Route path="/settings" element={<SettingsPage />} />
@@ -198,7 +189,7 @@ export default function App() {
       </main>
 
       <nav className="fixed inset-x-0 bottom-0 z-20 flex border-t bg-card/95 backdrop-blur md:hidden">
-        {NAV.filter(({ to }) => ["/", "/live", "/events", "/reconciliation", "/settings"].includes(to)).map(
+        {NAV.filter(({ to }) => ["/", "/live", "/events", "/review", "/settings"].includes(to)).map(
           ({ to, label, icon: Icon }) => (
             <NavLink
               key={to}

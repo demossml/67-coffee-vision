@@ -1,102 +1,120 @@
-# 6.7 COFFEE VISION STUDIO
+# EdgeVision Studio
 
-Локальная платформа компьютерного зрения для кофейни **6.7 COFFEE**.
-Монорепозиторий на **Turbo**: веб и бэкенд — TypeScript, Python — только инструменты
-распознавания (MediaPipe / sklearn), которые вызывает TypeScript.
+**Универсальная локальная платформа компьютерного зрения** на базе **MediaPipe**.
+
+Работает дома, на предприятии, в лаборатории, на складе, в офисе, в мастерской — везде, где есть камеры и потребность понимать, что происходит в кадре.  
+Никакой привязки к кофейне, ритейлу или любой другой отрасли. Все классы действий, зоны и правила полностью настраиваются пользователем.
 
 | Слой | Технологии | Каталог |
 |------|------------|---------|
-| Studio (весь UI) | TypeScript, React, Vite, Tailwind, shadcn/ui | `apps/web` |
-| API (весь бэкенд) | TypeScript, **Hono**, node:sqlite | `apps/api` |
-| Общие контракты | TypeScript | `packages/shared` |
-| Инструменты CV | Python: MediaPipe, OpenCV, scikit-learn (CLI) | `tools/python` |
+| Studio (UI) | TypeScript, React, Vite, Tailwind, shadcn/ui | `apps/web` |
+| API | TypeScript, Hono, node:sqlite | `apps/api` |
+| Контракты | TypeScript | `packages/shared` |
+| CV-инструменты | Python + **MediaPipe Tasks** (Pose / Hand / Face), OpenCV, scikit-learn | `tools/python` |
 | Данные | SQLite + файлы | `data/` |
 
-Cloudflare, Docker и облачные API не используются. Всё работает локально.
+**Без облака.** Всё работает локально. Кадры никуда не уходят.
 
-## Структура
+## Ключевые возможности
 
-```
-apps/
-  api/        Hono: /api/v1, MJPEG, задания, запуск Python-инструментов
-  web/        React + TypeScript (10 экранов, shadcn/ui)
-packages/
-  shared/     диапазоны настроек, классы действий, контракты
-tools/
-  python/     stream_worker.py, analyze_video.py, train_baseline.py, pose.py
-data/         studio.db, videos, poses, thumbnails, models, exports
-models/       pose_landmarker_lite.task
-scripts/      setup.sh, run.sh, stop.sh, check.sh
-turbo.json    пайплайн сборки (shared → api → web)
-```
-
-Python не содержит HTTP-сервера: воркер камеры общается с API по stdin/stdout
-(JPEG-кадры + JSON-метрики), офлайн-анализ и обучение — CLI-вызовы из заданий API.
+- **Полное использование MediaPipe**
+  - Pose Landmarker (до 6 человек)
+  - Hand Landmarker (до 4 рук)
+  - Face Landmarker (опционально)
+  - Гибкие пороги detection / presence / tracking
+- **Максимум настроек** — FPS анализа, разрешение, JPEG, все confidence MediaPipe, параметры трекера, novelty/uncertainty thresholds, толщина скелета, темы, язык.
+- **Объяснения модели** — локальный ассистент и inference-окно возвращают human-readable explanation, факторы уверенности, novelty и suggested class.
+- **Активное обучение** — uncertainty + novelty sampling, очередь проверки, переобучение baseline-модели (sklearn) на размеченных данных.
+- **Трекинг** — простой IoU-трекер со стабильными ID.
+- **Зоны** — полигоны / ROI, события входа/выхода.
+- **Библиотека, разметка, датасеты, модели, evaluation** — полный цикл.
+- **Приватность** — без распознавания личности, без отправки видео наружу.
 
 ## Быстрый старт
 
 ```bash
-./scripts/setup.sh     # venv для tools + npm workspaces + модель + turbo build
-./scripts/run.sh       # http://127.0.0.1:8000  (API + статика Studio)
+./scripts/setup.sh     # venv + npm workspaces + скачивание моделей MediaPipe + turbo build
+./scripts/run.sh       # http://127.0.0.1:8000
 ```
 
-Разработка UI отдельно:
+Разработка:
 
 ```bash
-npm run dev            # turbo: Hono :8000 + Vite :5173 (proxy /api, /stream)
+npm run dev            # API :8000 + Vite :5173 (proxy)
 ```
 
 Остановка: `./scripts/stop.sh`
 
-Камеры (для Live): go2rtc и `CAMERA1_URL`/`CAMERA2_URL` в окружении.
-Без камер работают библиотека, разметка, датасеты и API.
+Камеры (Live): go2rtc + `CAMERA1_URL` / `CAMERA2_URL` в `.env`.  
+Без камер работают библиотека, разметка, датасеты, обучение и API.
 
-## API
+## Архитектура
 
-- `GET /api/v1/health`, `/system`, `/settings`, `/classes`, `/sources`
-- `PATCH /api/v1/settings` — FPS анализа, JPEG, разрешение, FPS стрима (применяется на лету)
-- `POST /api/v1/videos`, `POST /api/v1/videos/:id/analyze`, `GET /api/v1/videos/:id/poses`
-- `GET /api/v1/sources/:id/stream` — MJPEG
-- `GET /api/v1/events`, `PATCH /api/v1/events/:id`, `/events/:id/history`, `/events/batch`
-- `POST /api/v1/events/:id/clip`, `GET /api/v1/clips`, `/clips/:id/file` — клипы вокруг событий
-- `GET /api/v1/events/export.csv` — экспорт событий
-- `GET/POST /api/v1/zones`, `DELETE /api/v1/zones/:id` — зоны и события входа/выхода
-- `GET /api/v1/sources/:id/tracks`, `/tracks` — треки (IoU, стабильные ID)
-- `POST /api/v1/pos/import`, `GET /api/v1/receipts` — чеки POS из локального JSON
-- `POST /api/v1/reconciliations/run`, `GET /api/v1/reconciliations`, `PATCH /api/v1/reconciliations/:id`
-- `GET /api/v1/reports/reconciliation` — наблюдаемые интервалы и отчёт
-- `GET/POST /api/v1/shifts`, `PATCH /api/v1/shifts/:id`, `/shifts/:id/summary`
-- `GET /api/v1/alerts`, `POST /api/v1/alerts/run`, `PATCH /api/v1/alerts/:id/ack`
-- `GET /api/v1/active-learning`, `/metrics`, `/datasets/:id/coverage`
-- `POST /api/v1/maintenance/retention` — dry-run по умолчанию
-- `POST /api/v1/auth/login` — PIN-доступ (если заданы `OWNER_PIN`/`MANAGER_PIN`/`BARISTA_PIN`)
-- `POST /api/v1/assistant/query` — локальный детерминированный AI-помощник
-  (ответ с периодом, основаниями, уверенностью и ограничениями)
-- Документация: http://127.0.0.1:8000/api/docs
+```
+apps/
+  api/          Hono REST + MJPEG + job queue + запуск Python-инструментов
+  web/          React Studio (Dashboard, Live, Events, Library, Annotation,
+                Datasets, Models, Training, Evaluation, Analytics,
+                Assistant, Cameras, Zones, Active Learning, Settings)
+packages/
+  shared/       диапазоны настроек, generic classes, FrameMeta, Explanation
+tools/
+  python/       stream_worker.py (Pose+Hand+Face), analyze_video.py,
+                train_baseline.py, pose.py, tracker.py, protocol.py
+data/           studio.db, videos, poses, models, exports
+models/         *.task файлы MediaPipe
+scripts/        setup.sh, run.sh, stop.sh, check.sh
+```
 
-## Экраны Studio
+Python **не** содержит HTTP-сервера. Воркер камеры общается с API через stdin/stdout (JPEG + JSON-метрики). Офлайн-анализ и обучение — CLI из очереди заданий.
 
-Dashboard, Live, События, Библиотека, Разметка, Датасеты, Модели, Обучение,
-Evaluation, Аналитика, AI-помощник, Камеры, Зоны, Чеки, Сверка, Смены,
-Уведомления, Очередь проверки, Настройки. На мобильном — нижняя панель
-(Dashboard, Live, События, Сверка, Настройки) и полное меню в бургере.
+## Настройки (примеры)
+
+Через UI **Settings** или `PATCH /api/v1/settings`:
+
+- `analysis_fps`, `process_width/height`, `stream_jpeg_quality`
+- `pose_enabled`, `pose_num_poses`, `pose_min_detection/presence/tracking`
+- `hands_enabled`, `hand_num_hands`, …
+- `face_enabled`, …
+- `tracker_iou_threshold`, `tracker_max_age`
+- `novelty_threshold`, `uncertainty_threshold`, `auto_suggest_labels`, `explain_detections`
+- `theme`, `language`
+
+Все диапазоны и defaults — в `packages/shared`.
+
+## Классы действий
+
+По умолчанию поставляются **generic** классы (Вход/Выход человека, Взаимодействие, Рабочее действие, Жест, Простой, Аномалия…).  
+Вы можете полностью заменить их под свою задачу через UI или API — платформа не знает, что такое «темперовка» или «выдача заказа».
+
+## API (основные группы)
+
+- Health / System / Settings / Classes / Sources
+- Videos + analyze + poses
+- MJPEG stream
+- Events + clips + export
+- Zones + Tracks
+- Active Learning + Metrics + Datasets
+- Models + Training + Evaluation
+- Assistant (локальные объяснения)
+- Maintenance / Retention
+
+Полная документация: `http://127.0.0.1:8000/api/docs` после запуска.
 
 ## Проверка
 
 ```bash
-npm run build                                  # Turbo: shared, api, web
-curl -s http://127.0.0.1:8000/api/v1/health
+npm run build
 ./scripts/check.sh
+curl -s http://127.0.0.1:8000/api/v1/health
 ```
 
 ## Документация
 
-- [Отчёт о приватности](docs/PRIVACY_REPORT.md)
-- [Нагрузочный тест MJPEG](docs/LOAD_TEST.md)
-
-- `AGENTS.md` — правила работы и структура
+- `AGENTS.md` — правила для агентов и разработчиков
 - `docs/PRIVACY.md`, `docs/INSTALLATION.md`
-- `PROJECT_BLUEPRINT.md` — исторический blueprint (этап 1)
-- `docs/research/` — конкурентное и UX-исследование, бизнес-логика, продуктовая
-  спецификация, дизайн-система, дорожная карта, отчёт о внедрении и
-  `IMPLEMENTATION_PLAN.md` — пошаговый план внедрения (задачи, библиотеки, тесты)
+- `CHANGELOG.md`
+
+---
+
+**EdgeVision Studio** — один и тот же стек для домашнего эксперимента, промышленного мониторинга и исследовательской лаборатории. Настраивайте, размечайте, обучайте, получайте объяснения — всё локально и на MediaPipe.

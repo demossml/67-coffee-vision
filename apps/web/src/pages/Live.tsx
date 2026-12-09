@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Badge, Button, Card, ErrorBox, Metric, PageHeader } from "@/components/ui";
 
@@ -25,8 +25,48 @@ export default function Live() {
   });
   const settings = useMutation({
     mutationFn: api.patchSettings,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["system"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["system"] });
+      qc.invalidateQueries({ queryKey: ["settings"] });
+      qc.invalidateQueries({ queryKey: ["live-info", selected] });
+    },
   });
+  const runtime = useQuery({ queryKey: ["settings"], queryFn: api.settings });
+  const interactionHistory = useQuery({
+    queryKey: ["interactions", selected],
+    queryFn: () => api.interactionHistory(selected, 20),
+    refetchInterval: 3000,
+  });
+  const story = useQuery({
+    queryKey: ["story", selected],
+    queryFn: () => api.story(selected, 10),
+    refetchInterval: 3000,
+  });
+  type ModelForm = {
+    num_poses: number; min_detection: number; min_presence: number; min_tracking: number;
+    num_hands: number; hand_min_detection: number; hand_min_presence: number; hand_min_tracking: number;
+    delegate: "CPU" | "GPU";
+    event_dwell_ms: number; event_debounce_ms: number; hysteresis_in: number; hysteresis_out: number;
+    event_cooldown_ms: number; event_merge_gap_ms: number;
+  };
+  const [modelForm, setModelForm] = useState<ModelForm | null>(null);
+  useEffect(() => {
+    const d = runtime.data;
+    if (!d) return;
+    setModelForm({
+      num_poses: d.num_poses ?? 2, min_detection: d.min_detection ?? 0.5,
+      min_presence: d.min_presence ?? 0.5, min_tracking: d.min_tracking ?? 0.5,
+      num_hands: d.num_hands ?? 2, hand_min_detection: d.hand_min_detection ?? 0.5,
+      hand_min_presence: d.hand_min_presence ?? 0.5, hand_min_tracking: d.hand_min_tracking ?? 0.5,
+      delegate: (d.delegate as "CPU" | "GPU") ?? "CPU",
+      event_dwell_ms: d.event_dwell_ms ?? 60000,
+      event_debounce_ms: d.event_debounce_ms ?? 5000,
+      hysteresis_in: d.hysteresis_in ?? 2,
+      hysteresis_out: d.hysteresis_out ?? 4,
+      event_cooldown_ms: d.event_cooldown_ms ?? 0,
+      event_merge_gap_ms: d.event_merge_gap_ms ?? 0,
+    });
+  }, [runtime.data]);
 
   const streamSrc = api.streamUrl(selected);
   const liveInfo = useQuery({
@@ -150,6 +190,121 @@ export default function Live() {
             {marker.error ? <span className="text-xs text-red-600">{(marker.error as Error).message}</span> : null}
             {capture.error ? <span className="text-xs text-red-600">{(capture.error as Error).message}</span> : null}
           </div>
+
+          <Card className="space-y-2">
+            <h2 className="text-sm font-medium">Взаимодействия</h2>
+            {(interactionHistory.data?.items ?? []).length === 0 ? (
+              <p className="text-xs text-ink-muted">Подтверждённых взаимодействий нет.</p>
+            ) : (
+              <ul className="space-y-1 text-xs">
+                {(interactionHistory.data?.items ?? []).map((item) => (
+                  <li key={item.id} className="flex items-center justify-between gap-2">
+                    <span>
+                      {item.type} · {item.label}
+                    </span>
+                    <span className="text-ink-muted">
+                      {item.status} · {Math.round(Number(item.confidence ?? 0) * 100)}%
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-medium">История действий</h2>
+              <Badge tone={story.data?.people ? "ok" : "neutral"}>
+                live · людей {story.data?.people ?? 0}
+              </Badge>
+            </div>
+            <p className="text-sm leading-relaxed">
+              {story.data?.text || "Пока нет наблюдений: события появятся после входа человека в зону."}
+            </p>
+            <p className="text-[11px] text-ink-muted">
+              Описание строится по наблюдениям зон и треков. Это не подтверждение конкретного действия.
+            </p>
+          </Card>
+
+          {modelForm ? (
+            <Card className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-medium">Настройки моделей MediaPipe</h2>
+                <span className="text-xs text-ink-muted">инференс: {system.data?.inference_ms ?? "—"} мс</span>
+              </div>
+              {([
+                ["Pose (поза): людей", "num_poses", 1, 4, 1],
+                ["Pose: min detection (мин. уверенность обнаружения)", "min_detection", 0.1, 0.9, 0.01],
+                ["Pose: min presence (мин. уверенность присутствия)", "min_presence", 0.1, 0.9, 0.01],
+                ["Pose: min tracking (мин. уверенность трекинга)", "min_tracking", 0.1, 0.9, 0.01],
+                ["Hand (кисти): рук", "num_hands", 1, 4, 1],
+                ["Hand: min detection (мин. уверенность обнаружения)", "hand_min_detection", 0.1, 0.9, 0.01],
+                ["Hand: min presence (мин. уверенность присутствия)", "hand_min_presence", 0.1, 0.9, 0.01],
+                ["Hand: min tracking (мин. уверенность трекинга)", "hand_min_tracking", 0.1, 0.9, 0.01],
+              ] as const).map(([label, key, min, max, step]) => (
+                <label key={key} className="block space-y-1">
+                  <span className="flex items-center justify-between text-xs text-ink-muted">
+                    <span>{label}</span>
+                    <span className="rounded bg-black/5 px-1.5 py-0.5 tabular-nums">{modelForm[key]}</span>
+                  </span>
+                  <input
+                    type="range"
+                    className="w-full"
+                    min={min}
+                    max={max}
+                    step={step}
+                    value={modelForm[key]}
+                    onChange={(e) => setModelForm({ ...modelForm, [key]: Number(e.target.value) })}
+                  />
+                </label>
+              ))}
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-ink-muted">Delegate (вычислитель)</span>
+                <select
+                  className="h-9 rounded-md border border-border bg-background px-3 text-sm"
+                  value={modelForm.delegate}
+                  onChange={(e) => setModelForm({ ...modelForm, delegate: e.target.value as "CPU" | "GPU" })}
+                >
+                  <option value="CPU">CPU</option>
+                  <option value="GPU">GPU</option>
+                </select>
+              </div>
+              <div className="border-t pt-3 space-y-1">
+                <div className="text-xs font-medium text-ink-muted">События (EventGate)</div>
+                {([
+                  ["Dwell, мс", "event_dwell_ms", 1000, 600000, 1000],
+                  ["Debounce, мс", "event_debounce_ms", 0, 60000, 500],
+                  ["Hysteresis in, кадров", "hysteresis_in", 1, 10, 1],
+                  ["Hysteresis out, кадров", "hysteresis_out", 1, 20, 1],
+                  ["Cooldown, мс", "event_cooldown_ms", 0, 60000, 500],
+                  ["Merge gap, мс", "event_merge_gap_ms", 0, 60000, 500],
+                ] as const).map(([label, key, min, max, step]) => (
+                  <label key={key} className="block space-y-1">
+                    <span className="flex items-center justify-between text-xs text-ink-muted">
+                      <span>{label}</span>
+                      <span className="rounded bg-black/5 px-1.5 py-0.5 tabular-nums">{modelForm[key]}</span>
+                    </span>
+                    <input
+                      type="range"
+                      className="w-full"
+                      min={min}
+                      max={max}
+                      step={step}
+                      value={modelForm[key]}
+                      onChange={(e) => setModelForm({ ...modelForm, [key]: Number(e.target.value) })}
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button size="sm" disabled={settings.isPending} onClick={() => settings.mutate(modelForm)}>
+                  {settings.isPending ? "Применяю…" : "Применить"}
+                </Button>
+                <span className="text-xs text-ink-muted">Применение перезапустит поток камеры.</span>
+              </div>
+              {settings.error ? <p className="text-xs text-red-600">{(settings.error as Error).message}</p> : null}
+            </Card>
+          ) : null}
 
           <div className="flex flex-wrap gap-3 text-sm">
             <label className="inline-flex items-center gap-2 cursor-pointer">

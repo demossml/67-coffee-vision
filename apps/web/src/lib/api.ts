@@ -115,6 +115,21 @@ export type RuntimeSettings = {
   stream_max_fps: number;
   retention_video_days: number;
   retention_clip_days: number;
+  num_poses: number;
+  min_detection: number;
+  min_presence: number;
+  min_tracking: number;
+  num_hands: number;
+  hand_min_detection: number;
+  hand_min_presence: number;
+  hand_min_tracking: number;
+  delegate: "CPU" | "GPU";
+  event_dwell_ms: number;
+  event_debounce_ms: number;
+  hysteresis_in: number;
+  hysteresis_out: number;
+  event_cooldown_ms: number;
+  event_merge_gap_ms: number;
   pose_overlay: boolean;
   show_points: boolean;
   limits: {
@@ -134,6 +149,21 @@ export type RuntimeSettingsPatch = Partial<{
   stream_max_fps: number;
   retention_video_days: number;
   retention_clip_days: number;
+  num_poses: number;
+  min_detection: number;
+  min_presence: number;
+  min_tracking: number;
+  num_hands: number;
+  hand_min_detection: number;
+  hand_min_presence: number;
+  hand_min_tracking: number;
+  delegate: "CPU" | "GPU";
+  event_dwell_ms: number;
+  event_debounce_ms: number;
+  hysteresis_in: number;
+  hysteresis_out: number;
+  event_cooldown_ms: number;
+  event_merge_gap_ms: number;
   pose_overlay: boolean;
   show_points: boolean;
 }>;
@@ -375,6 +405,17 @@ export const api = {
   streamUrl: (sourceId: number) => `${apiBase}/api/v1/sources/${sourceId}/stream`,
   bufferFrameUrl: (sourceId: number, fid: number) =>
     `${apiBase}/api/v1/sources/${sourceId}/buffer/frame/${fid}`,
+  interactionHistory: (sourceId: number, limit = 50) =>
+    req<{
+      items: Array<{ id: string; type: string; label: string; status: string; confidence?: number | null; ts_ms: number }>;
+      total: number;
+    }>(`/api/v1/interactions/history?camera_id=${sourceId}&limit=${limit}`),
+  story: (sourceId: number, minutes = 10) =>
+    req<{
+      items: { ts: string; kind: string; text: string; confidence: string }[];
+      text: string;
+      people: number;
+    }>(`/api/v1/sources/${sourceId}/story?minutes=${minutes}`),
   liveInfo: (sourceId: number) =>
     req<{ camera_id: number; running: boolean; buffer: { frames: number; bytes: number; seconds: number }; latest_fid: number | null }>(
       `/api/v1/sources/${sourceId}/live`,

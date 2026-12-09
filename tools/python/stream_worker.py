@@ -17,7 +17,7 @@ import time
 
 import cv2
 
-from pose import PoseDetector, draw_pose
+from pose import PoseDetector, HandDetector, FaceDetector, draw_pose, draw_hand, draw_face, pose_bbox
 from protocol import zones_present
 from protocol import Commands, encode_frame_v2, env_num, read_stdin
 from tracker import IouTracker
@@ -30,13 +30,6 @@ def log_meta(**fields) -> None:
         pass
 
 
-def pose_bbox(landmarks, min_visibility: float = 0.3):
-    points = [p for p in landmarks if getattr(p, "visibility", 0.0) >= min_visibility]
-    if not points:
-        return None
-    xs = [max(0.0, min(1.0, p.x)) for p in points]
-    ys = [max(0.0, min(1.0, p.y)) for p in points]
-    return (min(xs), min(ys), max(xs), max(ys))
 
 
 def emit_frame(jpeg: bytes, header: dict | None = None, burned: bytes | None = None) -> None:
@@ -51,22 +44,22 @@ def main() -> None:
     commands = Commands()
     tracker = IouTracker()
     fid = 0
+    proc_frame = 0
+    objects_every = max(1, env_num("OBJECT_EVERY_N", 5, int))
+    last_objects = []
     hands_detector = None
     hand_path = os.environ.get("HAND_MODEL_PATH", "models/hand_landmarker.task")
     if os.environ.get("HANDS_ENABLED", "0") == "1" and os.path.exists(hand_path):
         try:
-            import mediapipe as mp
-            from mediapipe.tasks import python as mp_python
-            from mediapipe.tasks.python import vision
-
-            hands_detector = vision.HandLandmarker.create_from_options(
-                vision.HandLandmarkerOptions(
-                    base_options=mp_python.BaseOptions(model_asset_path=hand_path),
-                    num_hands=2,
-                    running_mode=vision.RunningMode.VIDEO,
-                )
+            hands_detector = HandDetector(
+                model_path=hand_path,
+                num_hands=env_num("NUM_HANDS", 2, int),
+                min_detection=env_num("HAND_MIN_DETECTION_CONFIDENCE", 0.5),
+                min_presence=env_num("HAND_MIN_PRESENCE_CONFIDENCE", 0.5),
+                min_tracking=env_num("HAND_MIN_TRACKING_CONFIDENCE", 0.5),
+                delegate=os.environ.get("MP_DELEGATE", "CPU"),
             )
-            log_meta(hands="loaded")
+            log_meta(hands="loaded", hands_delegate=hands_detector.delegate)
         except Exception as exc:  # noqa: BLE001
             log_meta(hands_error=str(exc))
     threading.Thread(target=read_stdin, args=(commands,), daemon=True).start()
@@ -193,10 +186,7 @@ def main() -> None:
                 hands_payload = []
                 if hands_detector is not None:
                     try:
-                        import mediapipe as mp
-
-                        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-                        hand_result = hands_detector.detect_for_video(mp_image, int(now * 1000))
+                        hand_result = hands_detector.detect(rgb, int(now * 1000))
                         for hand in hand_result.hand_landmarks or []:
                             kp = []
                             for lm in hand:

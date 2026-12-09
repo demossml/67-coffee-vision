@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RingBuffer, type RingFrame } from "../ringbuffer.js";
+import { allocateRingMb, RingBuffer, type RingFrame } from "../ringbuffer.js";
 
 const frame = (fid: number, wall_ms: number, size = 10): RingFrame => ({
   fid,
@@ -32,5 +32,15 @@ describe("RingBuffer", () => {
     ring.push(frame(2, 2000));
     expect(ring.get(1)?.fid).toBe(1);
     expect(ring.range(0, 2000)).toHaveLength(2);
+  });
+});
+
+
+describe("allocateRingMb", () => {
+  it("делит общий бюджет и не опускается ниже 32 МБ", () => {
+    expect(allocateRingMb(256, 2)).toBe(128);
+    expect(allocateRingMb(256, 3)).toBe(85);
+    expect(allocateRingMb(256, 20)).toBe(32);
+    expect(allocateRingMb(64, 0)).toBe(64);
   });
 });

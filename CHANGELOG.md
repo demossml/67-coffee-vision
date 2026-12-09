@@ -285,3 +285,26 @@
 - Python оставлен только как инструменты: `stream_worker.py` (камера→JPEG через stdout), `analyze_video.py`, `train_baseline.py`.
 - Runtime-настройки (FPS/JPEG/разрешение/FPS стрима) применяются к воркеру через stdin и сохраняются в SQLite.
 - Сборка и dev — Turbo (`npm run build`, `npm run dev`); скрипты setup/run/stop/check обновлены.
+
+## [1.0.0-universal] — EdgeVision Studio
+
+### Breaking / redesign
+- Полностью убрана привязка к кофейне 6.7 COFFEE.
+- Продукт переименован в **EdgeVision Studio**.
+- DEFAULT_CLASSES заменены на domain-agnostic (вход/выход, взаимодействие, жест, аномалия…).
+- Удалены из навигации и маршрутов: Чеки, Сверка, Смены.
+- Пакеты переименованы `@edgevision/*`.
+
+### MediaPipe 100%
+- Pose + Hand + Face Landmarker в `tools/python/pose.py`.
+- Расширенные runtime-настройки всех confidence и counts.
+- Обновлённая палитра отрисовки (нейтральная indigo/green/orange).
+
+### Настройки и обучение
+- Значительно расширен `SETTING_RANGES` и `DEFAULTS` в shared.
+- Добавлены novelty / uncertainty thresholds, explain_detections, auto_suggest_labels.
+- Контракт `Explanation` для human-readable ответов модели.
+
+### UI
+- Брендинг и навигация обновлены под универсальный продукт.
+- Mobile bottom bar теперь указывает на Active Learning вместо сверки.
