@@ -10,6 +10,7 @@ import { ApiError, createV1 } from "./routes.js";
 import { REPO_ROOT } from "./python.js";
 import { appendLog } from "./logger.js";
 import { authCookie, authEnabled, forbiddenFor, isPublicPath, issueToken, readCookie, roleForPin, verifyToken } from "./auth.js";
+import { canWrite } from "./permissions.js";
 
 const DOCS_HTML = `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><title>API 6.7 COFFEE VISION STUDIO</title>
@@ -74,6 +75,9 @@ export function createApp(ctx: ApiContext): Hono {
     }
     if (forbiddenFor(role, c.req.path)) {
       return c.json({ error: { code: "forbidden", message: "Недостаточно прав для этого раздела" } }, 403);
+    }
+    if (!canWrite(role, c.req.method, c.req.path)) {
+      return c.json({ error: { code: "forbidden", message: "Роль не может изменять эти данные" } }, 403);
     }
     return next();
   });

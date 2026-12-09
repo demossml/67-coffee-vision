@@ -294,6 +294,13 @@ describe("PIN-доступ", () => {
       const baristaCookie = barista.headers.get("set-cookie")?.split(";")[0] ?? "";
       expect((await app.request("/api/v1/metrics", { headers: { cookie: baristaCookie } })).status).toBe(403);
       expect((await app.request("/api/v1/system", { headers: { cookie: baristaCookie } })).status).toBe(200);
+      expect(
+        (await app.request("/api/v1/shifts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", cookie: baristaCookie },
+          body: JSON.stringify({}),
+        })).status,
+      ).toBe(403);
     } finally {
       delete process.env.OWNER_PIN;
       delete process.env.BARISTA_PIN;
