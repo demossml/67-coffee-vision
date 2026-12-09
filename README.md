@@ -57,10 +57,29 @@ npm run dev            # turbo: Hono :8000 + Vite :5173 (proxy /api, /stream)
 - `PATCH /api/v1/settings` — FPS анализа, JPEG, разрешение, FPS стрима (применяется на лету)
 - `POST /api/v1/videos`, `POST /api/v1/videos/:id/analyze`, `GET /api/v1/videos/:id/poses`
 - `GET /api/v1/sources/:id/stream` — MJPEG
-- `GET /api/v1/events`, `PATCH /api/v1/events/:id` — статусы событий
+- `GET /api/v1/events`, `PATCH /api/v1/events/:id`, `/events/:id/history`, `/events/batch`
+- `POST /api/v1/events/:id/clip`, `GET /api/v1/clips`, `/clips/:id/file` — клипы вокруг событий
+- `GET /api/v1/events/export.csv` — экспорт событий
+- `GET/POST /api/v1/zones`, `DELETE /api/v1/zones/:id` — зоны и события входа/выхода
+- `GET /api/v1/sources/:id/tracks`, `/tracks` — треки (IoU, стабильные ID)
+- `POST /api/v1/pos/import`, `GET /api/v1/receipts` — чеки POS из локального JSON
+- `POST /api/v1/reconciliations/run`, `GET /api/v1/reconciliations`, `PATCH /api/v1/reconciliations/:id`
+- `GET /api/v1/reports/reconciliation` — наблюдаемые интервалы и отчёт
+- `GET/POST /api/v1/shifts`, `PATCH /api/v1/shifts/:id`, `/shifts/:id/summary`
+- `GET /api/v1/alerts`, `POST /api/v1/alerts/run`, `PATCH /api/v1/alerts/:id/ack`
+- `GET /api/v1/active-learning`, `/metrics`, `/datasets/:id/coverage`
+- `POST /api/v1/maintenance/retention` — dry-run по умолчанию
+- `POST /api/v1/auth/login` — PIN-доступ (если заданы `OWNER_PIN`/`MANAGER_PIN`/`BARISTA_PIN`)
 - `POST /api/v1/assistant/query` — локальный детерминированный AI-помощник
   (ответ с периодом, основаниями, уверенностью и ограничениями)
 - Документация: http://127.0.0.1:8000/api/docs
+
+## Экраны Studio
+
+Dashboard, Live, События, Библиотека, Разметка, Датасеты, Модели, Обучение,
+Evaluation, Аналитика, AI-помощник, Камеры, Зоны, Чеки, Сверка, Смены,
+Уведомления, Очередь проверки, Настройки. На мобильном — нижняя панель
+(Dashboard, Live, События, Сверка, Настройки) и полное меню в бургере.
 
 ## Проверка
 
@@ -73,6 +92,7 @@ curl -s http://127.0.0.1:8000/api/v1/health
 ## Документация
 
 - [Отчёт о приватности](docs/PRIVACY_REPORT.md)
+- [Нагрузочный тест MJPEG](docs/LOAD_TEST.md)
 
 - `AGENTS.md` — правила работы и структура
 - `docs/PRIVACY.md`, `docs/INSTALLATION.md`
