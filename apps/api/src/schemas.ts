@@ -147,3 +147,19 @@ export const ShiftPatchSchema = z
     note: z.string().max(300).optional(),
   })
   .strict();
+
+export const MarkerCreateSchema = z
+  .object({
+    ts_ms: z.number().int().nonnegative().optional(),
+    end_ts_ms: z.number().int().nonnegative().optional(),
+    fid: z.number().int().nonnegative().optional(),
+    kind: z.enum(["point", "range", "issue", "good", "bad"]),
+    class_id: z.string().max(64).optional(),
+    track_id: z.string().max(64).optional(),
+    note: z.string().max(500).optional(),
+  })
+  .strict();
+
+export const CaptureCreateSchema = z
+  .object({ seconds: z.number().min(1).max(120).optional() })
+  .strict();

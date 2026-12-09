@@ -4,6 +4,7 @@ import { loadavg } from "node:os";
 import { resolve } from "node:path";
 
 import type { Config } from "./config.js";
+import { RingBuffer, type RingFrame } from "./ringbuffer.js";
 import { pythonBin, REPO_ROOT, toolPath } from "./python.js";
 
 const META_PREFIX = "#META#";
@@ -83,6 +84,7 @@ export class LiveBridge {
   private reconnects = 0;
   private startedAt: number | null = null;
   private watchdog: NodeJS.Timeout | null = null;
+  readonly ring: RingBuffer;
 
   private readonly zoneInside = new Set<string>();
   private readonly zoneEnter = new Map<string, number>();
@@ -92,7 +94,13 @@ export class LiveBridge {
     private readonly config: Config,
     private readonly cameraId: number = 1,
     private readonly deps: LiveDeps = {},
-  ) {}
+  ) {
+    this.ring = new RingBuffer(config.ringSeconds * 1000, config.ringMaxMb * 1024 * 1024);
+  }
+
+  ringFrame(fid: number): RingFrame | undefined {
+    return this.ring.get(fid);
+  }
 
   getJpeg(): Buffer | null {
     return this.latest;
@@ -320,6 +328,13 @@ export class LiveBridge {
       this.stdoutBuf = this.stdoutBuf.subarray(FRAME_HEADER + size);
       const parsed = this.parsePayload(payload);
       this.latest = parsed.jpeg;
+      this.ring.push({
+        fid: this.seq,
+        ts_ms: parsed.header?.ts_ms ?? Date.now(),
+        wall_ms: Date.now(),
+        jpeg: parsed.jpeg,
+        meta: parsed.header ?? null,
+      });
       if (parsed.header) {
         if (Array.isArray(parsed.header.tracks)) this.latestTracks = parsed.header.tracks;
         if (typeof parsed.header.ts_ms === "number") this.latestFrameTs = parsed.header.ts_ms;

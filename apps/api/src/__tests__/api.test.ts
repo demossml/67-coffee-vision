@@ -549,3 +549,31 @@ describe("Источники камер", () => {
     expect(body).toHaveProperty("reconnect_count");
   });
 });
+
+describe("Live Director API", () => {
+  it("маркер создаётся и попадает в список", async () => {
+    const { app } = makeApp();
+    const created = await app.request("/api/v1/sources/1/markers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "point", note: "тест" }),
+    });
+    expect(created.status).toBe(201);
+    const list = (await (await app.request("/api/v1/markers?camera_id=1")).json()) as { total: number };
+    expect(list.total).toBe(1);
+  });
+
+  it("захват без кадров отклоняется, live-статистика доступна", async () => {
+    const { app } = makeApp();
+    const live = (await (await app.request("/api/v1/sources/1/live")).json()) as {
+      buffer: { frames: number };
+    };
+    expect(live.buffer.frames).toBe(0);
+    const capture = await app.request("/api/v1/sources/1/captures", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seconds: 10 }),
+    });
+    expect(capture.status).toBe(422);
+  });
+});

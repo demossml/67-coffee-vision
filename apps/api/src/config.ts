@@ -40,6 +40,8 @@ export class Config {
   readonly modelPath = process.env.MODEL_PATH ?? "models/pose_landmarker_lite.task";
   readonly numPoses = envInt("NUM_POSES", 2);
   readonly maxWorkerRssMb = envInt("WORKER_MAX_RSS_MB", 1500);
+  readonly ringSeconds = Math.min(120, Math.max(30, envInt("RING_SECONDS", DEFAULTS.ring_seconds)));
+  readonly ringMaxMb = Math.min(512, Math.max(32, envInt("RING_MAX_MB", DEFAULTS.ring_max_mb)));
   readonly minDetection = envFloat("MIN_POSE_DETECTION_CONFIDENCE", 0.5);
   readonly minPresence = envFloat("MIN_POSE_PRESENCE_CONFIDENCE", 0.5);
   readonly minTracking = envFloat("MIN_TRACKING_CONFIDENCE", 0.5);

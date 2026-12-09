@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.x — W1: live ring, маркеры, захваты
+
+### Добавлено
+- Миграция 011: `captures`, `markers`, `overlays`, `event_policies`, поля `events`.
+- Кольцевой буфер подключён к `LiveBridge`: fid, wall_ms, meta, вытеснение по времени/байтам, pin.
+- API: `GET /sources/:id/live`, `/buffer/frame/:fid`, `/buffer/meta`, `POST /markers`, `GET /markers`, `POST /sources/:id/captures`, `GET /captures`, `/captures/:id/file`, `/captures/:id/meta`.
+- Сборка mp4 из JPEG-кадра буфера через ffmpeg image2pipe (`captures.ts`).
+- Тесты: 2 API (маркер, пустой захват), ring buffer, протокол v2.
+
 ## 0.5.x — Live Director W0 + ring buffer
 
 ### Добавлено

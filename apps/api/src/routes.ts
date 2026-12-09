@@ -17,6 +17,8 @@ import {
   EventBatchSchema,
   EventStatusSchema,
   ExperimentCreateSchema,
+  CaptureCreateSchema,
+  MarkerCreateSchema,
   ModelRegisterSchema,
   ReconcilePatchSchema,
   SettingsPatchSchema,
@@ -34,6 +36,7 @@ import { newId, nowIso, type Db, type Row } from "./db.js";
 import type { JobRunner } from "./jobs.js";
 import { answerQuestion } from "./assistant.js";
 import { clipRange, extractClip } from "./clips.js";
+import { encodeJpegFrames } from "./captures.js";
 import { parseReceipts } from "./pos_import.js";
 import { classCoverage, splitByVideo } from "./datasets.js";
 import { expiredRows } from "./retention.js";
@@ -456,6 +459,135 @@ export function createV1(ctx: ApiContext): Hono {
     if (!jpeg) throw new ApiError(404, "Кадр ещё не получен");
     return new Response(new Uint8Array(jpeg), {
       headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" },
+    });
+  });
+
+  v1.get("/sources/:id/live", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    return c.json({
+      camera_id: id,
+      running: live.getStatusFor(id).running,
+      buffer: live.bridge(id).ring.stats(),
+      latest_fid: live.getStatusFor(id).running ? live.getSeq(id) : null,
+    });
+  });
+
+  v1.get("/sources/:id/buffer/frame/:fid", (c) => {
+    const id = Number(c.req.param("id"));
+    const frame = live.bridge(id).ringFrame(Number(c.req.param("fid")));
+    if (!frame) throw new ApiError(404, "Кадр уже вытеснен из буфера");
+    return new Response(new Uint8Array(frame.jpeg), {
+      headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" },
+    });
+  });
+
+  v1.get("/sources/:id/buffer/meta", (c) => {
+    const id = Number(c.req.param("id"));
+    const frames = live.bridge(id).ring.range(0, Number.MAX_SAFE_INTEGER);
+    return c.json({
+      items: frames.map((frame) => ({ fid: frame.fid, wall_ms: frame.wall_ms, ts_ms: frame.ts_ms, meta: frame.meta })),
+      total: frames.length,
+    });
+  });
+
+  v1.post("/sources/:id/markers", jsonBody(MarkerCreateSchema), (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const body = c.req.valid("json");
+    return c.json(
+      db.insertMarker({
+        camera_id: id,
+        ts_ms: body.ts_ms ?? Date.now(),
+        end_ts_ms: body.end_ts_ms ?? null,
+        fid: body.fid ?? null,
+        kind: body.kind,
+        class_id: body.class_id ?? null,
+        track_id: body.track_id ?? null,
+        note: body.note ?? null,
+        source: "human",
+      }),
+      201,
+    );
+  });
+
+  v1.get("/markers", (c) => {
+    const raw = c.req.query("camera_id");
+    const items = db.listMarkers(raw ? Number(raw) : undefined);
+    return c.json({ items, total: items.length });
+  });
+
+  v1.post("/sources/:id/captures", jsonBody(CaptureCreateSchema), async (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const seconds = c.req.valid("json").seconds ?? 20;
+    const now = Date.now();
+    const frames = live.bridge(id).ring.range(now - seconds * 1000, now);
+    if (frames.length < 2) throw new ApiError(422, "В буфере слишком мало кадров — подождите поток");
+    const captureId = newId("cap_");
+    const key = `live/captures/${captureId}.mp4`;
+    const metaKey = `live/captures/${captureId}.meta.json`;
+    const target = blob.path(key);
+    mkdirSync(dirname(target), { recursive: true });
+    const fps = Math.max(1, Math.min(30, Math.round(frames.length / Math.max(1, seconds))));
+    await encodeJpegFrames(
+      frames.map((frame) => frame.jpeg),
+      target,
+      fps,
+    );
+    blob.putBytes(
+      metaKey,
+      Buffer.from(
+        JSON.stringify({
+          capture_id: captureId,
+          camera_id: id,
+          fps,
+          frames: frames.map((frame) => ({ fid: frame.fid, ts_ms: frame.ts_ms, wall_ms: frame.wall_ms, meta: frame.meta })),
+        }),
+      ),
+    );
+    return c.json(
+      db.insertCapture({
+        id: captureId,
+        camera_id: id,
+        kind: "range",
+        t0_ms: frames[0].wall_ms,
+        t1_ms: frames[frames.length - 1].wall_ms,
+        fps,
+        frame_count: frames.length,
+        mp4_key: key,
+        meta_key: metaKey,
+        bytes: statSync(target).size,
+        status: "ready",
+      }),
+      201,
+    );
+  });
+
+  v1.get("/captures", (c) => {
+    const raw = c.req.query("camera_id");
+    const items = db.listCaptures(raw ? Number(raw) : undefined);
+    return c.json({ items, total: items.length });
+  });
+
+  v1.get("/captures/:id/file", (c) => {
+    const capture = db.getCapture(c.req.param("id"));
+    if (!capture || !capture.mp4_key) throw new ApiError(404, "Захват не найден");
+    const path = blob.path(String(capture.mp4_key));
+    if (!existsSync(path)) throw new ApiError(404, "Файл захвата отсутствует");
+    const range = c.req.header("range");
+    if (range) {
+      const ranged = rangeResponse(path, "video/mp4", range);
+      if (ranged) return ranged;
+    }
+    return fileResponse(path, "video/mp4", `capture-${capture.id}.mp4`);
+  });
+
+  v1.get("/captures/:id/meta", (c) => {
+    const capture = db.getCapture(c.req.param("id"));
+    if (!capture || !capture.meta_key) throw new ApiError(404, "Захват не найден");
+    return new Response(new Uint8Array(blob.readBytes(String(capture.meta_key))), {
+      headers: { "Content-Type": "application/json" },
     });
   });
 

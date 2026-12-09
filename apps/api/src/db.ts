@@ -442,6 +442,46 @@ export class Db {
     return this.one("SELECT * FROM zones WHERE id=?", id)!;
   }
 
+  insertMarker(row: Row): Row {
+    const id = String(row.id ?? newId("mrk_"));
+    this.run(
+      `INSERT INTO markers (id, camera_id, ts_ms, end_ts_ms, fid, kind, class_id, track_id, note, source, event_id, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, row.camera_id, row.ts_ms, row.end_ts_ms ?? null, row.fid ?? null, row.kind,
+      row.class_id ?? null, row.track_id ?? null, row.note ?? null,
+      row.source ?? "human", row.event_id ?? null, nowIso(),
+    );
+    return this.one("SELECT * FROM markers WHERE id=?", id)!;
+  }
+
+  listMarkers(cameraId?: number): Row[] {
+    return cameraId !== undefined
+      ? this.rows("SELECT * FROM markers WHERE camera_id=? ORDER BY ts_ms DESC LIMIT 200", cameraId)
+      : this.rows("SELECT * FROM markers ORDER BY ts_ms DESC LIMIT 200");
+  }
+
+  insertCapture(row: Row): Row {
+    const id = String(row.id ?? newId("cap_"));
+    this.run(
+      `INSERT INTO captures (id, camera_id, kind, t0_ms, t1_ms, fps, width, height, frame_count,
+         mp4_key, meta_key, bytes, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, row.camera_id, row.kind, row.t0_ms, row.t1_ms ?? null, row.fps ?? null,
+      row.width ?? null, row.height ?? null, row.frame_count ?? null, row.mp4_key ?? null,
+      row.meta_key ?? null, row.bytes ?? null, row.status ?? "ready", nowIso(),
+    );
+    return this.one("SELECT * FROM captures WHERE id=?", id)!;
+  }
+
+  getCapture(id: string): Row | undefined {
+    return this.one("SELECT * FROM captures WHERE id=?", id);
+  }
+
+  listCaptures(cameraId?: number): Row[] {
+    return cameraId !== undefined
+      ? this.rows("SELECT * FROM captures WHERE camera_id=? ORDER BY t0_ms DESC LIMIT 200", cameraId)
+      : this.rows("SELECT * FROM captures ORDER BY t0_ms DESC LIMIT 200");
+  }
+
   upsertTrack(cameraId: number, trackKey: string, bbox: number[]): void {
     const id = `${cameraId}:${trackKey}`;
     const ts = nowIso();
