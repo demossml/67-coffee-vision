@@ -72,6 +72,8 @@ curl -s http://127.0.0.1:8000/api/v1/health
 
 ## Документация
 
+- [Отчёт о приватности](docs/PRIVACY_REPORT.md)
+
 - `AGENTS.md` — правила работы и структура
 - `docs/PRIVACY.md`, `docs/INSTALLATION.md`
 - `PROJECT_BLUEPRINT.md` — исторический blueprint (этап 1)
