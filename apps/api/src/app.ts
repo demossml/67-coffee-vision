@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import type { ApiContext } from "./routes.js";
 import { ApiError, createV1 } from "./routes.js";
 import { REPO_ROOT } from "./python.js";
+import { appendLog } from "./logger.js";
 import { authCookie, authEnabled, forbiddenFor, isPublicPath, issueToken, readCookie, roleForPin, verifyToken } from "./auth.js";
 
 const DOCS_HTML = `<!doctype html>
@@ -41,6 +42,10 @@ export function createApp(ctx: ApiContext): Hono {
       return c.json({ error: { code: "api", message: err.message } }, err.status as 400);
     }
     console.error(err);
+    appendLog(join(REPO_ROOT, "data", "logs", "api.log"), "error", err instanceof Error ? err.message : String(err), {
+      path: c.req.path,
+      stack: err instanceof Error ? err.stack : undefined,
+    });
     return c.json(
       { error: { code: "internal", message: err instanceof Error ? err.message : String(err) } },
       500,
