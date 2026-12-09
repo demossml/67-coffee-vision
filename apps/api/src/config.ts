@@ -39,6 +39,7 @@ export class Config {
   readonly port = envInt("PORT", 8000);
   readonly modelPath = process.env.MODEL_PATH ?? "models/pose_landmarker_lite.task";
   readonly numPoses = envInt("NUM_POSES", 2);
+  readonly maxWorkerRssMb = envInt("WORKER_MAX_RSS_MB", 1500);
   readonly minDetection = envFloat("MIN_POSE_DETECTION_CONFIDENCE", 0.5);
   readonly minPresence = envFloat("MIN_POSE_PRESENCE_CONFIDENCE", 0.5);
   readonly minTracking = envFloat("MIN_TRACKING_CONFIDENCE", 0.5);

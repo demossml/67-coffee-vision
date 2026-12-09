@@ -11,6 +11,11 @@ const FRAME_HEADER = 4;
 const STALE_FRAME_MS = 15_000;
 const WATCHDOG_INTERVAL_MS = 3_000;
 
+/** Воркер превысил лимит памяти — его нужно перезапустить. */
+export function shouldRestartForMemory(rssMb: number, limitMb: number): boolean {
+  return Number.isFinite(rssMb) && Number.isFinite(limitMb) && limitMb > 0 && rssMb > limitMb;
+}
+
 interface WorkerMetrics {
   camera_id?: number;
   status?: string;
@@ -229,6 +234,11 @@ export class LiveBridge {
         : now - this.lastFrameAt > threshold;
       if (stale) {
         this.metrics.error = "Поток не отдаёт кадры — воркер перезапущен";
+        this.restart();
+        return;
+      }
+      if (shouldRestartForMemory(Number(this.metrics.rss_mb ?? 0), this.config.maxWorkerRssMb)) {
+        this.metrics.error = `Воркер превысил лимит памяти ${this.config.maxWorkerRssMb} МБ — перезапуск`;
         this.restart();
       }
     }, WATCHDOG_INTERVAL_MS);
