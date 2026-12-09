@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from protocol import Commands, decode_frame, encode_frame, point_in_polygon, read_stdin, zones_present
+from protocol import (Commands, decode_frame, decode_frame_v2, encode_frame, encode_frame_v2, point_in_polygon, read_stdin, zones_present)
 
 
 def test_encode_frame_prefixes_length():
@@ -73,3 +73,19 @@ def test_decode_frame_v1_fallback():
     header, payload = decode_frame(encode_frame(jpeg)[4:])
     assert header is None
     assert payload == jpeg
+
+
+def test_encode_frame_v2_clean_and_burned():
+    header = {"fid": 7, "ts_ms": 1, "wall_ms": 2, "w": 960, "h": 540,
+              "poses": [{"tid": "t1", "kp": [0, 0, 900]}], "tracks": [], "zones": []}
+    frame = encode_frame_v2(b"CLEAN", header, b"BURNED")
+    total = struct.unpack(">I", frame[:4])[0]
+    decoded, clean, burned = decode_frame_v2(frame[4:])
+    assert total == len(frame) - 4
+    assert decoded["v"] == 2 and decoded["sizes"] == {"clean": 5, "burned": 6}
+    assert clean == b"CLEAN" and burned == b"BURNED"
+
+
+def test_decode_frame_v2_falls_back_to_v1():
+    header, clean, burned = decode_frame_v2(encode_frame(b"OLD")[4:])
+    assert header is None and clean == b"OLD" and burned is None

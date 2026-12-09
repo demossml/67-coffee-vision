@@ -29,6 +29,39 @@ def encode_frame(jpeg: bytes, header: dict | None = None) -> bytes:
     return struct.pack(">I", total) + struct.pack(">I", len(header_bytes)) + header_bytes + jpeg
 
 
+def encode_frame_v2(clean: bytes, header: dict, burned: bytes | None = None) -> bytes:
+    """[total][hdrLen][JSON][clean JPEG][burned JPEG?] — v2, v1 остаётся рядом."""
+    h = dict(header)
+    h["v"] = 2
+    h.setdefault("sizes", {})
+    h["sizes"]["clean"] = len(clean)
+    if burned is not None:
+        h["sizes"]["burned"] = len(burned)
+    header_bytes = json.dumps(h, ensure_ascii=False, separators=(",", ":")).encode()
+    total = 4 + len(header_bytes) + len(clean) + (len(burned) if burned is not None else 0)
+    out = struct.pack(">I", total) + struct.pack(">I", len(header_bytes)) + header_bytes + clean
+    if burned is not None:
+        out += burned
+    return out
+
+
+def decode_frame_v2(payload: bytes):
+    """Возвращает (header, clean, burned); None-заголовок — это v1-кадр."""
+    if len(payload) < 5 or payload[4] != 0x7b:
+        return None, payload, None
+    header_len = struct.unpack(">I", payload[:4])[0]
+    if header_len <= 0 or header_len > len(payload) - 4:
+        return None, payload, None
+    try:
+        header = json.loads(payload[4:4 + header_len].decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None, payload, None
+    clean_len = int(header.get("sizes", {}).get("clean", len(payload) - 4 - header_len))
+    clean = payload[4 + header_len:4 + header_len + clean_len]
+    rest = payload[4 + header_len + clean_len:]
+    return header, clean, (rest if rest else None)
+
+
 def decode_frame(payload: bytes):
     """Обратный разбор: (header | None, jpeg)."""
     if len(payload) < 4:

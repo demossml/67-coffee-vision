@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.x — Live Director W0 + ring buffer
+
+### Добавлено
+- Контракты `FrameMetaV2`, `Marker`, `Overlay`, `Capture` и диапазоны ring/emit/review в `packages/shared`.
+- Протокол кадров v2: clean + optional burned JPEG, `sizes`, обратная совместимость с v1; новые команды (`emit_fps`, `review_*`, `load_model`, `emit_keypoints`, `redact_heads`).
+- `RingBuffer` в памяти: вытеснение по времени и байтам, pin, поиск по fid, `range`, `stats`.
+- Тесты: 2 pytest v2, 3 vitest ring buffer.
+
 ## 0.5.x — M7: матрица прав
 
 ### Добавлено
