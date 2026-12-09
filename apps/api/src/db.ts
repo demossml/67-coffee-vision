@@ -501,6 +501,69 @@ export class Db {
     return this.one("SELECT * FROM reconciliations WHERE id=?", id);
   }
 
+  insertShift(row: Row): Row {
+    const id = String(row.id ?? newId("shift_"));
+    this.run(
+      "INSERT INTO shifts (id, started_at, ended_at, note, source) VALUES (?,?,?,?,?)",
+      id,
+      row.started_at ?? nowIso(),
+      row.ended_at ?? null,
+      row.note ?? null,
+      row.source ?? "manual",
+    );
+    return this.one("SELECT * FROM shifts WHERE id=?", id)!;
+  }
+
+  listShifts(): Row[] {
+    return this.rows("SELECT * FROM shifts ORDER BY started_at DESC LIMIT 200");
+  }
+
+  getShift(id: string): Row | undefined {
+    return this.one("SELECT * FROM shifts WHERE id=?", id);
+  }
+
+  closeShift(id: string, endedAt: string, note?: string | null): Row | undefined {
+    this.run(
+      "UPDATE shifts SET ended_at=?, note=COALESCE(?, note) WHERE id=?",
+      endedAt,
+      note ?? null,
+      id,
+    );
+    return this.getShift(id);
+  }
+
+  insertAlert(row: Row): Row | null {
+    const existing = this.one(
+      "SELECT id FROM alerts WHERE dedupe_key=? AND status='open'",
+      row.dedupe_key,
+    );
+    if (existing) return null;
+    const id = String(row.id ?? newId("alert_"));
+    this.run(
+      `INSERT INTO alerts (id, kind, severity, message, dedupe_key, status, payload_json, created_at)
+       VALUES (?,?,?,?,?,'open',?,?)`,
+      id,
+      row.kind,
+      row.severity ?? "warn",
+      row.message,
+      row.dedupe_key,
+      row.payload_json ?? null,
+      nowIso(),
+    );
+    return this.one("SELECT * FROM alerts WHERE id=?", id)!;
+  }
+
+  listAlerts(status?: string): Row[] {
+    return status
+      ? this.rows("SELECT * FROM alerts WHERE status=? ORDER BY created_at DESC LIMIT 200", status)
+      : this.rows("SELECT * FROM alerts ORDER BY created_at DESC LIMIT 200");
+  }
+
+  ackAlert(id: string): Row | undefined {
+    this.run("UPDATE alerts SET status='acked', acked_at=? WHERE id=?", nowIso(), id);
+    return this.one("SELECT * FROM alerts WHERE id=?", id);
+  }
+
   insertReceipt(row: Row): Row | null {
     const id = String(row.id ?? newId("rcpt_"));
     const existing = this.one("SELECT id FROM receipts WHERE external_id=?", row.external_id);

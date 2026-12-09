@@ -211,6 +211,59 @@ describe("История событий", () => {
   });
 });
 
+describe("Смены и уведомления", () => {
+  it("смена создаётся, закрывается и считает KPI", async () => {
+    const { app, db } = makeApp();
+    db.insertEvent({ type: "zone_enter", camera_id: 1, ts_utc: "2026-01-01T10:00:00Z", status: "confirmed" });
+    db.insertReceipt({ external_id: "r1", ts_utc: "2026-01-01T10:05:00Z", total: 300 });
+
+    const created = await app.request("/api/v1/shifts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ started_at: "2026-01-01T09:00:00Z", note: "утро" }),
+    });
+    expect(created.status).toBe(201);
+    const shift = (await created.json()) as { id: string };
+
+    const closed = await app.request(`/api/v1/shifts/${shift.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ended_at: "2026-01-01T18:00:00Z" }),
+    });
+    expect(closed.status).toBe(200);
+
+    const summary = (await (await app.request(`/api/v1/shifts/${shift.id}/summary`)).json()) as {
+      events: Record<string, number>;
+      event_total: number;
+      receipts: { count: number; total: number };
+    };
+    expect(summary.event_total).toBe(1);
+    expect(summary.events.confirmed).toBe(1);
+    expect(summary.receipts).toMatchObject({ count: 1, total: 300 });
+  });
+
+  it("правило уведомлений создаёт camera_offline и не дублирует открытое", async () => {
+    const { app } = makeApp();
+    const first = (await (await app.request("/api/v1/alerts/run", { method: "POST" })).json()) as {
+      created: number;
+    };
+    expect(first.created).toBeGreaterThan(0);
+    const second = (await (await app.request("/api/v1/alerts/run", { method: "POST" })).json()) as {
+      created: number;
+    };
+    expect(second.created).toBe(0);
+
+    const list = (await (await app.request("/api/v1/alerts?status=open")).json()) as {
+      items: { id: string; kind: string }[];
+    };
+    expect(list.items.some((a) => a.kind === "camera_offline")).toBe(true);
+
+    const ack = await app.request(`/api/v1/alerts/${list.items[0].id}/ack`, { method: "PATCH" });
+    expect(ack.status).toBe(200);
+    expect(((await ack.json()) as { status: string }).status).toBe("acked");
+  });
+});
+
 describe("Сверка чеков", () => {
   it("run сопоставляет чек с событием, PATCH подтверждает", async () => {
     const { app, db } = makeApp();

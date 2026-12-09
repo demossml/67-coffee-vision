@@ -164,6 +164,24 @@ export type ReconciliationRow = {
   event_ts?: string | null;
 };
 
+export type ShiftRow = {
+  id: string;
+  started_at: string;
+  ended_at?: string | null;
+  note?: string | null;
+  source?: string;
+};
+
+export type AlertRow = {
+  id: string;
+  kind: string;
+  severity: string;
+  message: string;
+  status: string;
+  created_at: string;
+  acked_at?: string | null;
+};
+
 export type ReceiptRow = {
   id: string;
   external_id: string;
@@ -344,6 +362,28 @@ export const api = {
   createClip: (eventId: string) =>
     req<ClipRow>(`/api/v1/events/${eventId}/clip`, { method: "POST" }),
   clipFileUrl: (id: string) => `${apiBase}/api/v1/clips/${id}/file`,
+  shifts: () => req<{ items: ShiftRow[]; total: number }>("/api/v1/shifts"),
+  createShift: (body: { note?: string } = {}) =>
+    req<ShiftRow>("/api/v1/shifts", { method: "POST", body: JSON.stringify(body) }),
+  closeShift: (id: string) =>
+    req<ShiftRow>(`/api/v1/shifts/${id}`, { method: "PATCH", body: JSON.stringify({}) }),
+  shiftSummary: (id: string) =>
+    req<{
+      shift: ShiftRow;
+      window: { start: string; end: string };
+      events: Record<string, number>;
+      event_total: number;
+      receipts: { count: number; total: number };
+      reconciliation: Record<string, number>;
+      tracks: number;
+    }>(`/api/v1/shifts/${id}/summary`),
+  alerts: (status?: string) =>
+    req<{ items: AlertRow[]; total: number }>(
+      status ? `/api/v1/alerts?status=${encodeURIComponent(status)}` : "/api/v1/alerts",
+    ),
+  runAlerts: () =>
+    req<{ ok: boolean; created: number; items: AlertRow[] }>("/api/v1/alerts/run", { method: "POST" }),
+  ackAlert: (id: string) => req<AlertRow>(`/api/v1/alerts/${id}/ack`, { method: "PATCH" }),
   receipts: () => req<{ items: ReceiptRow[]; total: number }>("/api/v1/receipts"),
   reconciliations: () =>
     req<{ items: ReconciliationRow[]; total: number }>("/api/v1/reconciliations"),

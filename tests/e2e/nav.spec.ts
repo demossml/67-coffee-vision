@@ -9,6 +9,8 @@ const PAGES = [
   { path: "/zones", title: "Зоны" },
   { path: "/receipts", title: "Чеки" },
   { path: "/reconciliation", title: "Сверка" },
+  { path: "/shifts", title: "Смены" },
+  { path: "/alerts", title: "Уведомления" },
   { path: "/settings", title: "Настройки" },
 ];
 

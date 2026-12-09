@@ -131,3 +131,17 @@ export const ReconcilePatchSchema = z
     event_id: z.string().min(1).optional(),
   })
   .strict();
+
+export const ShiftCreateSchema = z
+  .object({
+    started_at: z.string().datetime().optional(),
+    note: z.string().max(300).optional(),
+  })
+  .strict();
+
+export const ShiftPatchSchema = z
+  .object({
+    ended_at: z.string().datetime().optional(),
+    note: z.string().max(300).optional(),
+  })
+  .strict();

@@ -19,6 +19,8 @@ import {
   ModelRegisterSchema,
   ReconcilePatchSchema,
   SettingsPatchSchema,
+  ShiftCreateSchema,
+  ShiftPatchSchema,
   SourceCreateSchema,
   SourceUpdateSchema,
   ZoneSchema,
@@ -776,6 +778,134 @@ export function createV1(ctx: ApiContext): Hono {
     db.deleteZone(c.req.param("id"));
     live.applyZones();
     return c.json({ ok: true });
+  });
+
+  // ---------- смены ----------
+  v1.get("/shifts", (c) => {
+    const items = db.listShifts();
+    return c.json({ items, total: items.length });
+  });
+
+  v1.post("/shifts", jsonBody(ShiftCreateSchema), (c) => {
+    const body = c.req.valid("json");
+    return c.json(
+      db.insertShift({ started_at: body.started_at ?? nowIso(), note: body.note ?? null }),
+      201,
+    );
+  });
+
+  v1.patch("/shifts/:id", jsonBody(ShiftPatchSchema), (c) => {
+    const id = c.req.param("id");
+    const shift = db.getShift(id);
+    if (!shift) throw new ApiError(404, "Смена не найдена");
+    const body = c.req.valid("json");
+    if (body.ended_at || body.note !== undefined) {
+      const updated = db.closeShift(id, body.ended_at ?? (shift.ended_at as string | null) ?? nowIso(), body.note);
+      return c.json(updated);
+    }
+    return c.json(shift);
+  });
+
+  v1.get("/shifts/:id/summary", (c) => {
+    const id = c.req.param("id");
+    const shift = db.getShift(id);
+    if (!shift) throw new ApiError(404, "Смена не найдена");
+    const start = String(shift.started_at);
+    const end = shift.ended_at ? String(shift.ended_at) : nowIso();
+    const events = db.rows<{ status: string; c: number }>(
+      "SELECT status, COUNT(*) AS c FROM events WHERE ts_utc>=? AND ts_utc<=? GROUP BY status",
+      start,
+      end,
+    );
+    const receipts = db.one<{ c: number; total: number | null }>(
+      "SELECT COUNT(*) AS c, SUM(total) AS total FROM receipts WHERE ts_utc>=? AND ts_utc<=?",
+      start,
+      end,
+    );
+    const recon = db.rows<{ status: string; c: number }>(
+      `SELECT r.status, COUNT(*) AS c FROM reconciliations r
+       JOIN receipts rc ON rc.id = r.receipt_id
+       WHERE rc.ts_utc>=? AND rc.ts_utc<=? GROUP BY r.status`,
+      start,
+      end,
+    );
+    const tracks = db.one<{ c: number }>(
+      "SELECT COUNT(DISTINCT id) AS c FROM tracks WHERE last_seen>=? AND last_seen<=?",
+      start,
+      end,
+    );
+    return c.json({
+      shift,
+      window: { start, end },
+      events: Object.fromEntries(events.map((row) => [row.status, row.c])),
+      event_total: events.reduce((sum, row) => sum + row.c, 0),
+      receipts: { count: receipts?.c ?? 0, total: receipts?.total ?? 0 },
+      reconciliation: Object.fromEntries(recon.map((row) => [row.status, row.c])),
+      tracks: tracks?.c ?? 0,
+    });
+  });
+
+  // ---------- уведомления ----------
+  v1.get("/alerts", (c) => {
+    const items = db.listAlerts(c.req.query("status") || undefined);
+    return c.json({ items, total: items.length });
+  });
+
+  v1.patch("/alerts/:id/ack", (c) => {
+    const row = db.ackAlert(c.req.param("id"));
+    if (!row) throw new ApiError(404, "Уведомление не найдено");
+    return c.json(row);
+  });
+
+  v1.post("/alerts/run", (c) => {
+    const created: Row[] = [];
+
+    for (const source of listSources(db)) {
+      if (!source.enabled) continue;
+      const status = live.getStatusFor(source.id);
+      if (status.running && status.camera_status === "connected") continue;
+      const alert = db.insertAlert({
+        kind: "camera_offline",
+        severity: "warn",
+        message: `Источник ${source.name} не в сети: ${status.camera_status}`,
+        dedupe_key: `camera_offline:${source.id}`,
+        payload_json: JSON.stringify({ source_id: source.id, status: status.camera_status }),
+      });
+      if (alert) created.push(alert);
+    }
+
+    const recon = db.one<{ total: number; uncertain: number }>(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN status IN ('uncertain','unmatched') THEN 1 ELSE 0 END) AS uncertain
+       FROM reconciliations`,
+    );
+    if (recon && recon.total >= 5 && (recon.uncertain ?? 0) / recon.total > 0.3) {
+      const alert = db.insertAlert({
+        kind: "reconciliation_uncertain",
+        severity: "warn",
+        message: `Доля несопоставленных чеков ${Math.round((recon.uncertain / recon.total) * 100)}% — нужно решение`,
+        dedupe_key: "reconciliation_uncertain",
+        payload_json: JSON.stringify(recon),
+      });
+      if (alert) created.push(alert);
+    }
+
+    const failed = db.one<{ c: number }>(
+      "SELECT COUNT(*) AS c FROM jobs WHERE status='error' AND updated_at>=?",
+      new Date(Date.now() - 24 * 3600 * 1000).toISOString(),
+    );
+    if ((failed?.c ?? 0) > 0) {
+      const alert = db.insertAlert({
+        kind: "job_failed",
+        severity: "err",
+        message: `Ошибок заданий за сутки: ${failed?.c}`,
+        dedupe_key: "job_failed",
+        payload_json: JSON.stringify(failed),
+      });
+      if (alert) created.push(alert);
+    }
+
+    return c.json({ ok: true, created: created.length, items: created });
   });
 
   // ---------- POS ----------

@@ -36,6 +36,8 @@ import Cameras from "@/pages/Cameras";
 import Zones from "@/pages/Zones";
 import Receipts from "@/pages/Receipts";
 import Reconciliation from "@/pages/Reconciliation";
+import Shifts from "@/pages/Shifts";
+import Alerts from "@/pages/Alerts";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -53,6 +55,8 @@ const NAV = [
   { to: "/zones", label: "Зоны", icon: PenTool },
   { to: "/receipts", label: "Чеки", icon: Database },
   { to: "/reconciliation", label: "Сверка", icon: Activity },
+  { to: "/shifts", label: "Смены", icon: BarChart3 },
+  { to: "/alerts", label: "Уведомления", icon: Activity },
   { to: "/settings", label: "Настройки", icon: SettingsIcon },
 ];
 
@@ -132,6 +136,8 @@ export default function App() {
           <Route path="/zones" element={<Zones />} />
           <Route path="/receipts" element={<Receipts />} />
           <Route path="/reconciliation" element={<Reconciliation />} />
+          <Route path="/shifts" element={<Shifts />} />
+          <Route path="/alerts" element={<Alerts />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>
