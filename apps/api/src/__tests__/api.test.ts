@@ -97,7 +97,7 @@ describe("API smoke", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.intent).toBe("pos");
-    expect(body.answer).toContain("POS");
+    expect(body.answer).toContain("чеков");
     expect(Array.isArray(body.limitations)).toBe(true);
   });
 

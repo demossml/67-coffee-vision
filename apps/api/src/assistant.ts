@@ -104,7 +104,7 @@ export function answerQuestion(db: Db, question: string): AssistantAnswer {
 
   const baseLimitations = [
     "Ответ построен по локальной базе Coffee Vision, без внешних сервисов.",
-    "Данные POS/чеков не импортированы, поэтому связь с оплатами не проверяется.",
+    "Чеки учитываются только если импортированы; сверка по времени не является фискальным доказательством.",
   ];
 
   // --- внимание / проблемы ---
@@ -143,19 +143,151 @@ export function answerQuestion(db: Db, question: string): AssistantAnswer {
     };
   }
 
-  // --- POS / расхождения ---
-  if (/(pos|чек|касс|расхожден|оплат)/.test(q)) {
+  // --- POS / сверка ---
+  if (/(pos|чек|касс|расхожден|оплат|сверк)/.test(q)) {
+    const receipts = db.listReceipts(1000).filter((r) => inPeriod(r.ts_utc, period.from, period.to));
+    const receiptIds = new Set(receipts.map((r) => r.id as string));
+    const recon = db
+      .listReconciliations()
+      .filter((r) => receiptIds.has(r.receipt_id as string));
+    const byStatus = recon.reduce<Record<string, number>>((acc, r) => {
+      const status = String(r.status);
+      acc[status] = (acc[status] ?? 0) + 1;
+      return acc;
+    }, {});
+    const total = receipts.reduce((sum, r) => sum + Number(r.total ?? 0), 0);
+    const needsReview = (byStatus.uncertain ?? 0) + (byStatus.unmatched ?? 0);
+    const evidence: AssistantEvidence[] = recon
+      .filter((r) => r.status === "uncertain" || r.status === "unmatched")
+      .slice(0, 8)
+      .map((r) => ({
+        kind: "reconciliation",
+        id: String(r.id),
+        label: `чек ${r.external_id ?? r.receipt_id}: ${r.status} (${r.reason ?? "без основания"})`,
+      }));
+
     return {
       intent: "pos",
       answer:
-        "Сопоставление с POS сейчас невозможно: чеки не импортированы, в базе нет данных о заказах.",
+        receipts.length === 0
+          ? `За период «${period.label}» импортированных чеков нет. Загрузите JSON на экране «Чеки».`
+          : `За период «${period.label}» импортировано чеков: ${receipts.length} на сумму ${total.toFixed(
+              2,
+            )}. Сопоставлено: ${byStatus.matched ?? 0}, подтверждено: ${
+              byStatus.confirmed ?? 0
+            }, отклонено: ${byStatus.rejected ?? 0}, требует решения: ${needsReview}.`,
       period: { from: period.from.toISOString(), to: period.to.toISOString(), label: period.label },
-      metrics: [{ label: "Импортированных чеков", value: 0 }],
-      evidence: [],
-      confidence: "high",
+      metrics: [
+        { label: "Чеков", value: receipts.length },
+        { label: "Сумма", value: total.toFixed(2) },
+        { label: "Сопоставлено", value: byStatus.matched ?? 0 },
+        { label: "Требует решения", value: needsReview },
+      ],
+      evidence,
+      confidence: receipts.length === 0 ? "low" : "medium",
       limitations: [
-        "Нужен импорт тестового формата чеков (Evotor/6.7) и сопоставление по времени.",
-        "Видео не определяет состав напитка и факт оплаты.",
+        "Сверка чек↔событие выполняется правилом по времени, а не по данным фискального регистратора.",
+        "Статус «сопоставлено» не доказывает оплату и не является обвинением.",
+        ...baseLimitations,
+      ],
+    };
+  }
+
+  // --- зоны ---
+  if (/зон/.test(q)) {
+    const zones = db.listZones();
+    const periodEvents = events.filter((e) => inPeriod(e.ts_utc, period.from, period.to));
+    const counts = new Map<string, number>();
+    for (const event of periodEvents) {
+      try {
+        const payload = JSON.parse(String(event.payload_json ?? "{}")) as { zone_id?: string };
+        if (payload.zone_id) counts.set(payload.zone_id, (counts.get(payload.zone_id) ?? 0) + 1);
+      } catch {
+        /* payload не JSON — пропускаем */
+      }
+    }
+    const top = zones
+      .map((z) => ({ zone: z, count: counts.get(String(z.id)) ?? 0 }))
+      .sort((a, b) => b.count - a.count);
+    return {
+      intent: "zones",
+      answer:
+        zones.length === 0
+          ? "Зоны не настроены. Нарисуйте полигоны на экране «Зоны»."
+          : `Настроено зон: ${zones.length}. За период «${period.label}» больше всего событий: ${top
+              .slice(0, 3)
+              .map((t) => `${t.zone.name} — ${t.count}`)
+              .join(", ")}.`,
+      period: { from: period.from.toISOString(), to: period.to.toISOString(), label: period.label },
+      metrics: top.slice(0, 5).map((t) => ({ label: String(t.zone.name), value: t.count })),
+      evidence: top
+        .filter((t) => t.count > 0)
+        .slice(0, 5)
+        .map((t) => ({ kind: "zone", id: String(t.zone.id), label: `${t.zone.name}: ${t.count} событий` })),
+      confidence: zones.length ? "medium" : "low",
+      limitations: [
+        "Считаются события зон, а не подтверждённые рабочие операции.",
+        "Зона определяется по центру таза, при перекрытии возможны пропуски.",
+        ...baseLimitations,
+      ],
+    };
+  }
+
+  // --- смены ---
+  if (/смен/.test(q)) {
+    const shifts = db.listShifts().slice(0, 10);
+    const totalMinutes = shifts.reduce((sum, shift) => {
+      const start = Date.parse(String(shift.started_at));
+      const end = shift.ended_at ? Date.parse(String(shift.ended_at)) : Date.now();
+      return sum + (Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) / 60000 : 0);
+    }, 0);
+    return {
+      intent: "shifts",
+      answer:
+        shifts.length === 0
+          ? "Смены не заведены. Откройте смену на экране «Смены»."
+          : `Последних смен: ${shifts.length}. Суммарная длительность: ${Math.round(
+              totalMinutes,
+            )} мин. Открытая смена: ${shifts.some((s) => !s.ended_at) ? "да" : "нет"}.`,
+      period: { from: period.from.toISOString(), to: period.to.toISOString(), label: period.label },
+      metrics: shifts.slice(0, 5).map((s) => ({
+        label: String(s.started_at).slice(0, 10),
+        value: s.ended_at ? "закрыта" : "открыта",
+      })),
+      evidence: shifts.slice(0, 5).map((s) => ({
+        kind: "shift",
+        id: String(s.id),
+        label: `${s.started_at} → ${s.ended_at ?? "сейчас"}`,
+      })),
+      confidence: "medium",
+      limitations: ["Смены ведутся вручную или из POS; автоматическое определение смены по видео не делается.", ...baseLimitations],
+    };
+  }
+
+  // --- топ событий ---
+  if (/(топ|событ|чаще)/.test(q)) {
+    const periodEvents = events.filter((e) => inPeriod(e.ts_utc, period.from, period.to));
+    const byType = periodEvents.reduce<Record<string, number>>((acc, event) => {
+      const type = String(event.type);
+      acc[type] = (acc[type] ?? 0) + 1;
+      return acc;
+    }, {});
+    const ranked = Object.entries(byType).sort((a, b) => b[1] - a[1]);
+    return {
+      intent: "top_events",
+      answer:
+        ranked.length === 0
+          ? `За период «${period.label}» событий нет.`
+          : `За период «${period.label}» событий: ${periodEvents.length}. Чаще всего: ${ranked
+              .slice(0, 3)
+              .map(([type, count]) => `${type} — ${count}`)
+              .join(", ")}.`,
+      period: { from: period.from.toISOString(), to: period.to.toISOString(), label: period.label },
+      metrics: ranked.slice(0, 5).map(([type, count]) => ({ label: type, value: count })),
+      evidence: [],
+      confidence: ranked.length ? "medium" : "low",
+      limitations: [
+        "События создаются правилами зон и требуют проверки человеком.",
         ...baseLimitations,
       ],
     };
