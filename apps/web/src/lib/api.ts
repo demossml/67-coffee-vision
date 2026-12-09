@@ -373,6 +373,22 @@ export const api = {
     }),
   settings: () => req<RuntimeSettings>("/api/v1/settings"),
   streamUrl: (sourceId: number) => `${apiBase}/api/v1/sources/${sourceId}/stream`,
+  bufferFrameUrl: (sourceId: number, fid: number) =>
+    `${apiBase}/api/v1/sources/${sourceId}/buffer/frame/${fid}`,
+  liveInfo: (sourceId: number) =>
+    req<{ camera_id: number; running: boolean; buffer: { frames: number; bytes: number; seconds: number }; latest_fid: number | null }>(
+      `/api/v1/sources/${sourceId}/live`,
+    ),
+  createMarker: (sourceId: number, body: { fid?: number; kind: string; note?: string }) =>
+    req<{ id: string }>(`/api/v1/sources/${sourceId}/markers`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  createCapture: (sourceId: number, seconds = 20) =>
+    req<{ id: string; frame_count: number }>(`/api/v1/sources/${sourceId}/captures`, {
+      method: "POST",
+      body: JSON.stringify({ seconds }),
+    }),
   snapshotUrl: (sourceId: number) => `${apiBase}/api/v1/sources/${sourceId}/snapshot`,
   saveZone: (body: {
     id?: string;

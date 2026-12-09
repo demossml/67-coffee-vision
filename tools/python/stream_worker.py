@@ -19,7 +19,7 @@ import cv2
 
 from pose import PoseDetector, draw_pose
 from protocol import zones_present
-from protocol import Commands, encode_frame, env_num, read_stdin
+from protocol import Commands, encode_frame_v2, env_num, read_stdin
 from tracker import IouTracker
 
 
@@ -39,9 +39,9 @@ def pose_bbox(landmarks, min_visibility: float = 0.3):
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-def emit_frame(jpeg: bytes, header: dict | None = None) -> None:
+def emit_frame(jpeg: bytes, header: dict | None = None, burned: bytes | None = None) -> None:
     try:
-        sys.stdout.buffer.write(encode_frame(jpeg, header))
+        sys.stdout.buffer.write(encode_frame_v2(jpeg, header or {}, burned) if header else encode_frame(jpeg))
         sys.stdout.buffer.flush()
     except (BrokenPipeError, OSError):
         pass
@@ -50,6 +50,7 @@ def emit_frame(jpeg: bytes, header: dict | None = None) -> None:
 def main() -> None:
     commands = Commands()
     tracker = IouTracker()
+    fid = 0
     threading.Thread(target=read_stdin, args=(commands,), daemon=True).start()
 
     model_path = os.environ.get("MODEL_PATH", "models/pose_landmarker_lite.task")
@@ -152,6 +153,7 @@ def main() -> None:
                 inference_ms = (time.monotonic() - t0) * 1000
 
                 out = small.copy()
+                clean = small.copy()
                 people = len(result.pose_landmarks) if result.pose_landmarks else 0
                 zone_ids = zones_present(result.pose_landmarks, snapshot.get("zones") or [])
                 boxes = [
@@ -177,15 +179,35 @@ def main() -> None:
                         cv2.LINE_AA,
                     )
                 quality = int(snapshot["jpeg_quality"])
-                ok_jpeg, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, quality])
-                if ok_jpeg:
+                poses = []
+                for landmarks in result.pose_landmarks or []:
+                    box = pose_bbox(landmarks)
+                    tid = None
+                    for track in tracks:
+                        if box and all(abs(a - b) < 0.02 for a, b in zip(box, track.bbox)):
+                            tid = track.key
+                            break
+                    kp = []
+                    for lm in landmarks:
+                        kp.extend([int(lm.x * 1000), int(lm.y * 1000), int(getattr(lm, "visibility", 0) * 1000)])
+                    poses.append({"tid": tid, "kp": kp})
+                ok_clean, clean_buf = cv2.imencode(".jpg", clean, [cv2.IMWRITE_JPEG_QUALITY, quality])
+                ok_burned, burned_buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, quality])
+                if ok_clean:
+                    fid += 1
                     emit_frame(
-                        buf.tobytes(),
+                        clean_buf.tobytes(),
                         {
+                            "fid": fid,
                             "ts_ms": int(now * 1000),
+                            "wall_ms": int(time.time() * 1000),
+                            "w": width,
+                            "h": height,
+                            "poses": poses,
                             "tracks": [track.as_dict() for track in tracks],
                             "zones": zone_ids,
                         },
+                        burned_buf.tobytes() if ok_burned and snapshot["pose_overlay"] else None,
                     )
 
                 proc_n += 1

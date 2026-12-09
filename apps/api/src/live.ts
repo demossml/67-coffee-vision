@@ -328,11 +328,13 @@ export class LiveBridge {
       this.stdoutBuf = this.stdoutBuf.subarray(FRAME_HEADER + size);
       const parsed = this.parsePayload(payload);
       this.latest = parsed.jpeg;
+      const frameFid = parsed.header?.fid ?? this.seq + 1;
+      const wallMs = parsed.header?.wall_ms ?? Date.now();
       this.ring.push({
-        fid: this.seq,
+        fid: frameFid,
         ts_ms: parsed.header?.ts_ms ?? Date.now(),
-        wall_ms: Date.now(),
-        jpeg: parsed.jpeg,
+        wall_ms: wallMs,
+        jpeg: parsed.clean,
         meta: parsed.header ?? null,
       });
       if (parsed.header) {
@@ -352,7 +354,11 @@ export class LiveBridge {
   }
 
   /** Разбор [длина JSON][JSON][JPEG]; при ошибке считаем payload целиком JPEG. */
-  private parsePayload(payload: Buffer): { header: { tracks?: Track[]; ts_ms?: number } | null; jpeg: Buffer } {
+  private parsePayload(payload: Buffer): {
+    header: { tracks?: Track[]; ts_ms?: number; fid?: number; wall_ms?: number; poses?: unknown[]; sizes?: { clean?: number; burned?: number } } | null;
+    jpeg: Buffer;
+    clean: Buffer;
+  } {
     if (payload.length >= 5 && payload[4] === 0x7b) {
       const headerLen = payload.readUInt32BE(0);
       if (headerLen > 0 && headerLen <= payload.length - 4) {
@@ -360,14 +366,24 @@ export class LiveBridge {
           const header = JSON.parse(payload.subarray(4, 4 + headerLen).toString("utf8")) as {
             tracks?: Track[];
             ts_ms?: number;
+            fid?: number;
+            wall_ms?: number;
+            poses?: unknown[];
+            sizes?: { clean?: number; burned?: number };
           };
-          return { header, jpeg: Buffer.from(payload.subarray(4 + headerLen)) };
+          const body = payload.subarray(4 + headerLen);
+          const cleanLen = Number(header.sizes?.clean ?? body.length);
+          const burnedLen = Number(header.sizes?.burned ?? 0);
+          const clean = Buffer.from(body.subarray(0, cleanLen));
+          const burned = burnedLen > 0 ? Buffer.from(body.subarray(cleanLen, cleanLen + burnedLen)) : null;
+          return { header, jpeg: burned ?? clean, clean };
         } catch {
           /* не JSON — старый формат */
         }
       }
     }
-    return { header: null, jpeg: Buffer.from(payload) };
+    const copy = Buffer.from(payload);
+    return { header: null, jpeg: copy, clean: copy };
   }
 
   private onStderr(chunk: Buffer): void {

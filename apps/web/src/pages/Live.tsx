@@ -29,6 +29,20 @@ export default function Live() {
   });
 
   const streamSrc = api.streamUrl(selected);
+  const liveInfo = useQuery({
+    queryKey: ["live-info", selected],
+    queryFn: () => api.liveInfo(selected),
+    refetchInterval: 2000,
+  });
+  const [paused, setPaused] = useState(false);
+  const [fid, setFid] = useState<number | null>(null);
+  const latestFid = liveInfo.data?.latest_fid ?? null;
+  const oldestFid = Math.max(1, (latestFid ?? 1) - (liveInfo.data?.buffer.frames ?? 0) + 1);
+  const effectiveFid = fid ?? latestFid;
+  const marker = useMutation({
+    mutationFn: () => api.createMarker(selected, { fid: effectiveFid ?? undefined, kind: "point" }),
+  });
+  const capture = useMutation({ mutationFn: () => api.createCapture(selected, 20) });
 
   return (
     <div>
@@ -74,11 +88,67 @@ export default function Live() {
 
           <div className="bg-black rounded-xl overflow-hidden aspect-video shadow-sm border border-black/10">
             <img
-              key={streamSrc}
-              src={streamSrc}
+              key={paused && effectiveFid ? api.bufferFrameUrl(selected, effectiveFid) : streamSrc}
+              src={paused && effectiveFid ? api.bufferFrameUrl(selected, effectiveFid) : streamSrc}
               alt={`Поток камеры ${selected}`}
               className="w-full h-full object-contain"
             />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <Button
+              size="sm"
+              variant={paused ? "primary" : "secondary"}
+              disabled={!latestFid}
+              onClick={() => {
+                if (paused) {
+                  setPaused(false);
+                  setFid(null);
+                } else {
+                  setPaused(true);
+                  setFid(latestFid);
+                }
+              }}
+            >
+              {paused ? "К live" : "Пауза"}
+            </Button>
+            <span className="text-xs text-ink-muted">
+              буфер {liveInfo.data?.buffer.frames ?? 0} кадров · {Math.round(liveInfo.data?.buffer.seconds ?? 0)} с
+            </span>
+            <input
+              type="range"
+              className="min-w-40 flex-1"
+              min={oldestFid}
+              max={latestFid ?? 1}
+              value={effectiveFid ?? 1}
+              disabled={!latestFid}
+              onChange={(e) => {
+                setPaused(true);
+                setFid(Number(e.target.value));
+              }}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!effectiveFid || marker.isPending}
+              onClick={() => marker.mutate()}
+            >
+              Маркер
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={capture.isPending}
+              onClick={() => capture.mutate()}
+            >
+              {capture.isPending ? "Собираю клип…" : "Клип 20 с"}
+            </Button>
+            {marker.data ? <span className="text-xs text-green-700">маркер сохранён</span> : null}
+            {capture.data ? (
+              <span className="text-xs text-green-700">клип: {capture.data.frame_count} кадров</span>
+            ) : null}
+            {marker.error ? <span className="text-xs text-red-600">{(marker.error as Error).message}</span> : null}
+            {capture.error ? <span className="text-xs text-red-600">{(capture.error as Error).message}</span> : null}
           </div>
 
           <div className="flex flex-wrap gap-3 text-sm">
