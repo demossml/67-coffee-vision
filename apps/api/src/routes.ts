@@ -42,6 +42,7 @@ import { parseReceipts } from "./pos_import.js";
 import { classCoverage, splitByVideo } from "./datasets.js";
 import { expiredRows } from "./retention.js";
 import { mjpegResponse } from "./mjpeg.js";
+import { MirageService } from "./mirage.js";
 import { suggestMatch } from "./reconcile.js";
 import { summarizeReconciliation } from "./reports.js";
 import { buildStory } from "./story.js";
@@ -75,6 +76,15 @@ export interface ApiContext {
 }
 
 const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".avi", ".mkv", ".webm"]);
+
+function safeJson(value: unknown): unknown {
+  if (typeof value !== "string") return value ?? null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
 
 function settingsPayload(s: RuntimeSettings): Record<string, unknown> {
   return {
@@ -208,6 +218,7 @@ function rangeResponse(
 
 export function createV1(ctx: ApiContext): Hono {
   const { config, db, blob, live, jobs } = ctx;
+  const mirage = new MirageService(db, config);
   const v1 = new Hono();
 
   // ---------- system ----------
@@ -443,6 +454,66 @@ export function createV1(ctx: ApiContext): Hono {
     return c.json({ ok: true, source_id: id, status: "stopped" });
   });
 
+  v1.get("/sources/:id/mirage", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const limit = Math.min(200, Math.max(1, Number(c.req.query("limit")) || 20));
+    const items = mirage.latest(id, limit).map((row) => ({
+      id: row.id,
+      camera_id: row.camera_id,
+      fid: row.fid,
+      ts_ms: row.ts_ms,
+      inference_ms: row.inference_ms,
+      init_ms: row.init_ms,
+      sections: row.sections ? String(row.sections).split(",") : [],
+      result: safeJson(row.result_json),
+      created_at: row.created_at,
+    }));
+    return c.json({ enabled: mirage.enabled, items, total: items.length });
+  });
+
+  v1.post("/sources/:id/mirage", async (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    if (!mirage.enabled) throw new ApiError(503, "Mirage отключён (MIRAGE_ENABLED=0)");
+    let body: {
+      sections?: unknown;
+      fields?: unknown;
+      max_objects?: unknown;
+      max_text_lines?: unknown;
+      language?: unknown;
+    } = {};
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      /* тело не обязательно */
+    }
+    const jpeg = live.getJpeg(id);
+    if (!jpeg) throw new ApiError(409, "Кадр ещё не получен — дождитесь потока камеры");
+    const asList = (value: unknown): string[] | undefined => {
+      if (!Array.isArray(value)) return undefined;
+      const list = value.map((v) => String(v).trim()).filter(Boolean);
+      return list.length ? list : undefined;
+    };
+    try {
+      const outcome = await mirage.describe(
+        id,
+        jpeg,
+        {
+          sections: asList(body.sections),
+          fields: asList(body.fields),
+          maxObjects: Number(body.max_objects) || undefined,
+          maxTextLines: Number(body.max_text_lines) || undefined,
+          language: typeof body.language === "string" ? body.language : undefined,
+        },
+        live.getSeq(id),
+      );
+      return c.json({ ok: true, ...outcome });
+    } catch (err) {
+      throw new ApiError(502, `Mirage: ${(err as Error).message}`);
+    }
+  });
+
   v1.get("/sources/:id/snapshot", (c) => {
     const id = Number(c.req.param("id"));
     const jpeg = live.getJpeg(id);
@@ -452,8 +523,7 @@ export function createV1(ctx: ApiContext): Hono {
     });
   });
 
-  v1.get("/sources/:id/interactions", (c) => {
-    const id = Number(c.req.param("id"));
+  v1.get("/sources/:id/interactions", (c) => {    const id = Number(c.req.param("id"));
     if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
     const meta = live.latestMeta(id) ?? {};
     const items = Array.isArray(meta.interactions) ? meta.interactions : [];

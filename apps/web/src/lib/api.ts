@@ -416,6 +416,25 @@ export const api = {
       text: string;
       people: number;
     }>(`/api/v1/sources/${sourceId}/story?minutes=${minutes}`),
+  mirage: (
+    sourceId: number,
+    body: { sections?: string[]; fields?: string[]; max_objects?: number; max_text_lines?: number } = {},
+  ) =>
+    req<{
+      ok: boolean;
+      id: string;
+      camera_id: number;
+      fid: number | null;
+      ts_ms: number;
+      inference_ms: number | null;
+      init_ms: number | null;
+      sections: string[];
+      result: Record<string, unknown>;
+    }>(`/api/v1/sources/${sourceId}/mirage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   liveInfo: (sourceId: number) =>
     req<{ camera_id: number; running: boolean; buffer: { frames: number; bytes: number; seconds: number }; latest_fid: number | null }>(
       `/api/v1/sources/${sourceId}/live`,

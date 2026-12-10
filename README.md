@@ -26,6 +26,7 @@
 - **Объяснения модели** — локальный ассистент и inference-окно возвращают human-readable explanation, факторы уверенности, novelty и suggested class.
 - **Активное обучение** — uncertainty + novelty sampling, очередь проверки, переобучение baseline-модели (sklearn) на размеченных данных.
 - **Трекинг** — простой IoU-трекер со стабильными ID.
+- **Локальный VLM (Cactus Mirage)** — сцена, объекты и OCR по кадру Live (~22 МБ, CPU/NPU, без облака); запуск по кнопке или через API.
 - **Зоны** — полигоны / ROI, события входа/выхода.
 - **Библиотека, разметка, датасеты, модели, evaluation** — полный цикл.
 - **Приватность** — без распознавания личности, без отправки видео наружу.
@@ -97,6 +98,7 @@ Python **не** содержит HTTP-сервера. Воркер камеры 
 - Active Learning + Metrics + Datasets
 - Models + Training + Evaluation
 - Assistant (локальные объяснения)
+- Mirage: `POST /api/v1/sources/:id/mirage`, `GET /api/v1/sources/:id/mirage`
 - Maintenance / Retention
 
 Полная документация: `http://127.0.0.1:8000/api/docs` после запуска.

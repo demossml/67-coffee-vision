@@ -460,6 +460,23 @@ export class Db {
       : this.rows("SELECT * FROM interaction_events ORDER BY ts_ms DESC LIMIT ?", limit);
   }
 
+  insertMirage(row: Row): Row {
+    const id = String(row.id ?? newId("mir_"));
+    this.run(
+      `INSERT INTO mirage_observations (id, camera_id, fid, ts_ms, inference_ms, init_ms, sections, result_json, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+      id, row.camera_id, row.fid ?? null, row.ts_ms, row.inference_ms ?? null, row.init_ms ?? null,
+      row.sections ?? null, JSON.stringify(row.result ?? null), nowIso(),
+    );
+    return this.one("SELECT * FROM mirage_observations WHERE id=?", id)!;
+  }
+
+  listMirage(cameraId?: number, limit = 100): Row[] {
+    return cameraId !== undefined
+      ? this.rows("SELECT * FROM mirage_observations WHERE camera_id=? ORDER BY ts_ms DESC LIMIT ?", cameraId, limit)
+      : this.rows("SELECT * FROM mirage_observations ORDER BY ts_ms DESC LIMIT ?", limit);
+  }
+
   insertMarker(row: Row): Row {
     const id = String(row.id ?? newId("mrk_"));
     this.run(

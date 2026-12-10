@@ -83,6 +83,22 @@ export default function Live() {
     mutationFn: () => api.createMarker(selected, { fid: effectiveFid ?? undefined, kind: "point" }),
   });
   const capture = useMutation({ mutationFn: () => api.createCapture(selected, 20) });
+  const mirage = useMutation({
+    mutationFn: () =>
+      api.mirage(selected, {
+        sections: ["scene", "objects", "text"],
+        fields: ["bbox", "score"],
+        max_objects: 10,
+        max_text_lines: 6,
+      }),
+  });
+  const mirageResult = mirage.data?.result as
+    | {
+        scene?: { setting?: string; lighting?: string; atmosphere?: string };
+        objects?: { name?: string; score?: number; bbox?: number[] }[];
+        text?: { string?: string; score?: number }[];
+      }
+    | undefined;
 
   return (
     <div>
@@ -208,6 +224,54 @@ export default function Live() {
                   </li>
                 ))}
               </ul>
+            )}
+          </Card>
+
+          <Card className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-medium">Mirage (локальный VLM)</h2>
+              <Button variant="secondary" disabled={mirage.isPending} onClick={() => mirage.mutate()}>
+                {mirage.isPending ? "Анализирую…" : "Описать кадр"}
+              </Button>
+            </div>
+            {mirage.error ? (
+              <p className="text-xs text-red-600">{(mirage.error as Error).message}</p>
+            ) : null}
+            {mirageResult ? (
+              <div className="space-y-1 text-xs">
+                <p>
+                  Сцена:{" "}
+                  {[mirageResult.scene?.setting, mirageResult.scene?.lighting]
+                    .filter(Boolean)
+                    .join(" · ") || "—"}
+                </p>
+                <p className="text-ink-muted">
+                  Объекты:{" "}
+                  {(mirageResult.objects ?? [])
+                    .slice(0, 8)
+                    .map((o) => `${o.name ?? "?"} ${Math.round(Number(o.score ?? 0) * 100)}%`)
+                    .join(", ") || "—"}
+                </p>
+                {(mirageResult.text ?? []).length > 0 ? (
+                  <p className="text-ink-muted">
+                    Текст:{" "}
+                    {(mirageResult.text ?? [])
+                      .slice(0, 6)
+                      .map((t) => t.string)
+                      .filter(Boolean)
+                      .join(" | ")}
+                  </p>
+                ) : null}
+                <p className="text-[11px] text-ink-muted">
+                  Инференс: {mirage.data?.inference_ms ?? "—"} мс · кадр #{mirage.data?.fid ?? "—"} · всё
+                  локально
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-ink-muted">
+                Компактная модель (~22 МБ): сцена, объекты и OCR по текущему кадру. Запуск по кнопке, без
+                облака.
+              </p>
             )}
           </Card>
 

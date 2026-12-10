@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.x — Cactus Mirage: локальный VLM для кадра Live
+
+### Добавлено
+- `tools/python/mirage_describe.py` — CLI-обёртка над `cactus.Mirage` (сцена, объекты, OCR, маски), только локально.
+- `MirageService` (`apps/api/src/mirage.ts`): сериализованные вызовы, таймаут, разбор JSON, сохранение в `mirage_observations`.
+- API: `POST /api/v1/sources/:id/mirage` (по текущему кадру RingBuffer), `GET /api/v1/sources/:id/mirage` (история).
+- Миграция `015_mirage.sql`.
+- Live: карточка «Mirage (локальный VLM)» с кнопкой «Описать кадр», сценой, объектами, OCR и временем инференса.
+- Флаг `MIRAGE_ENABLED` (по умолчанию включён), зависимость `cactus-compute` в `tools/python/requirements.txt`.
+- Тесты `mirage.test.ts` на разбор ответа инструмента.
+
+### Замеры (macOS ARM64, кадр 640×360)
+- Инференс ≈ 87–93 мс, инициализация модели в тёплом процессе ≈ 0.9–1.3 с.
+- Пиковый RSS процесса инструмента ≈ 203 МБ; вызовы сериализуются.
+
 ## 0.5.x — MediaPipe Hands в рантайме
 
 ### Добавлено
