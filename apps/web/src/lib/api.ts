@@ -313,6 +313,26 @@ export const api = {
   deleteSource: (id: number) => req<{ ok: boolean }>(`/api/v1/sources/${id}`, { method: "DELETE" }),
   classes: () => req<ActionClass[]>("/api/v1/classes"),
   models: () => req<{ items: any[]; total: number }>("/api/v1/models"),
+  vlmModels: () =>
+    req<{
+      items: {
+        ok?: boolean;
+        installed?: boolean;
+        provider?: string;
+        model?: string;
+        version?: string;
+        cache_dir?: string;
+        cache_mb?: number;
+        weights?: string[];
+        capabilities?: string[];
+        enabled?: boolean;
+        observations?: number;
+        last_at?: number | null;
+        last_inference_ms?: number | null;
+        error?: string;
+      }[];
+      total: number;
+    }>("/api/v1/vlm-models"),
   videos: () => req<{ items: Video[]; total: number }>("/api/v1/videos"),
   getVideo: (id: string) => req<Video>(`/api/v1/videos/${id}`),
   uploadVideo: async (file: File, cameraId?: number) => {

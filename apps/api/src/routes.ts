@@ -250,6 +250,11 @@ export function createV1(ctx: ApiContext): Hono {
     });
   });
 
+  v1.get("/vlm-models", async (c) => {
+    const item = await mirage.status();
+    return c.json({ items: [item], total: 1 });
+  });
+
   v1.post("/maintenance/retention", async (c) => {
     let dryRun = true;
     try {

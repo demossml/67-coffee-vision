@@ -8,6 +8,9 @@
 - API: `POST /api/v1/sources/:id/mirage` (по текущему кадру RingBuffer), `GET /api/v1/sources/:id/mirage` (история).
 - Миграция `015_mirage.sql`.
 - Live: карточка «Mirage (локальный VLM)» с кнопкой «Описать кадр», сценой, объектами, OCR и временем инференса.
+- `GET /api/v1/vlm-models` — статус установки: версия `cactus-compute`, размер кэша весов, флаг включения, последний инференс.
+- Страница «Модели»: секция «Локальные VLM» с версией, кэшем и кнопкой «Проверить на кадре».
+- `tools/python/mirage_status.py` — статус модели без загрузки весов.
 - Флаг `MIRAGE_ENABLED` (по умолчанию включён), зависимость `cactus-compute` в `tools/python/requirements.txt`.
 - Тесты `mirage.test.ts` на разбор ответа инструмента.
 

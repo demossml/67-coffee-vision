@@ -44,6 +44,7 @@ interface MirageToolResponse {
  */
 export class MirageService {
   private queue: Promise<unknown> = Promise.resolve();
+  private statusCache: { at: number; value: Record<string, unknown> } | null = null;
   readonly enabled: boolean;
 
   constructor(private readonly db: Db, private readonly config: Config) {
@@ -54,6 +55,34 @@ export class MirageService {
 
   latest(cameraId?: number, limit = 20): Row[] {
     return this.db.listMirage(cameraId, limit);
+  }
+
+  /** Статус установки/кэша модели (кэшируется на минуту). */
+  async status(): Promise<Record<string, unknown>> {
+    if (this.statusCache && Date.now() - this.statusCache.at < 60_000) {
+      return this.statusCache.value;
+    }
+    let base: Record<string, unknown>;
+    try {
+      const { stdout } = await execFileAsync(pythonBin(), [toolPath("mirage_status.py")], {
+        timeout: 15_000,
+        env: process.env,
+      });
+      base = parseToolOutput(stdout) as unknown as Record<string, unknown>;
+    } catch (err) {
+      base = { ok: false, installed: false, error: (err as Error).message };
+    }
+    const last = this.db.listMirage(undefined, 1)[0];
+    const total = this.db.one<{ c: number }>("SELECT COUNT(*) AS c FROM mirage_observations")?.c ?? 0;
+    const value = {
+      ...base,
+      enabled: this.enabled,
+      observations: total,
+      last_at: last?.ts_ms ?? null,
+      last_inference_ms: last?.inference_ms ?? null,
+    };
+    this.statusCache = { at: Date.now(), value };
+    return value;
   }
 
   describe(cameraId: number, jpeg: Buffer, opts: MirageOptions = {}, fid: number | null = null): Promise<MirageOutcome> {
