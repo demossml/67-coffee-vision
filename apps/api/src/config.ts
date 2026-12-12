@@ -72,6 +72,7 @@ export class Config {
   readonly cameraUrls: Record<number, string> = {
     1: process.env.CAMERA1_URL ?? "rtsp://127.0.0.1:8554/camera1",
     2: process.env.CAMERA2_URL ?? "rtsp://127.0.0.1:8554/camera2",
+    3: process.env.CAMERA3_URL ?? "rtsp://127.0.0.1:8554/camera3",
   };
 
   settings: RuntimeSettings = {
