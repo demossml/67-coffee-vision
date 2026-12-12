@@ -234,10 +234,27 @@ const shutdown = (): void => {
   shuttingDown = true;
   live.stop();
   audio?.stop();
+  let finished = false;
+  const finish = (): void => {
+    if (finished) return;
+    finished = true;
+    try {
+      db.close();
+    } catch {
+      /* БД уже закрыта */
+    }
+    process.exit(0);
+  };
+  // Сначала перестаём принимать запросы, затем закрываем SQLite.
+  // Иначе in-flight запрос может обратиться к уже закрытой БД.
+  server.close(finish);
   setTimeout(() => {
-    db.close();
-    server.close(() => process.exit(0));
-  }, 300).unref();
+    // @hono/node-server типизирует server как Http2Server, но Node HTTP/1.1
+    // в рантайме предоставляет closeAllConnections (Node 18+).
+    const closable = server as unknown as { closeAllConnections?: () => void };
+    closable.closeAllConnections?.();
+    finish();
+  }, 1_500).unref();
 };
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
