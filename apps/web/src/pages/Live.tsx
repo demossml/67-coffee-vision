@@ -9,6 +9,13 @@ export default function Live() {
   const sources = useQuery({ queryKey: ["sources"], queryFn: api.sources, refetchInterval: 2000 });
   const system = useQuery({ queryKey: ["system"], queryFn: api.system, refetchInterval: 1500 });
 
+  useEffect(() => {
+    const enabled = (sources.data ?? []).filter((source) => source.enabled);
+    if (enabled.length > 0 && !enabled.some((source) => source.id === selected)) {
+      setSelected(enabled[0].id);
+    }
+  }, [sources.data, selected]);
+
   const start = useMutation({
     mutationFn: (id: number) => api.startSource(id),
     onSuccess: () => {
@@ -130,7 +137,7 @@ export default function Live() {
       <div className="flex flex-col lg:flex-row gap-4">
         <div className="flex-1 min-w-0 space-y-3">
           <div className="flex flex-wrap gap-2">
-            {(sources.data || [{ id: 1, name: "Камера 1", status: "—" }]).map((s) => (
+            {(sources.data ?? []).filter((source) => source.enabled).map((s) => (
               <Button
                 key={s.id}
                 variant={selected === s.id ? "primary" : "secondary"}
