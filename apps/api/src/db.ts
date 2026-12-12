@@ -898,6 +898,47 @@ export class Db {
       : this.rows("SELECT * FROM renders ORDER BY created_at DESC LIMIT 200");
   }
 
+  insertCameraLog(row: Row): void {
+    this.run(
+      `INSERT INTO camera_logs (id, at, source_id, level, event, message, meta_json)
+       VALUES (?,?,?,?,?,?,?)`,
+      newId("cl_"),
+      row.at ?? nowIso(),
+      row.source_id ?? null,
+      row.level ?? "info",
+      row.event,
+      row.message,
+      JSON.stringify(row.meta ?? null),
+    );
+  }
+
+  listCameraLogs(options: { sourceId?: number; level?: string; limit?: number } = {}): Row[] {
+    const limit = Math.min(2000, Math.max(1, options.limit ?? 300));
+    if (options.sourceId !== undefined && options.level) {
+      return this.rows(
+        "SELECT * FROM camera_logs WHERE source_id=? AND level=? ORDER BY at DESC LIMIT ?",
+        options.sourceId,
+        options.level,
+        limit,
+      );
+    }
+    if (options.sourceId !== undefined) {
+      return this.rows(
+        "SELECT * FROM camera_logs WHERE source_id=? ORDER BY at DESC LIMIT ?",
+        options.sourceId,
+        limit,
+      );
+    }
+    if (options.level) {
+      return this.rows(
+        "SELECT * FROM camera_logs WHERE level=? ORDER BY at DESC LIMIT ?",
+        options.level,
+        limit,
+      );
+    }
+    return this.rows("SELECT * FROM camera_logs ORDER BY at DESC LIMIT ?", limit);
+  }
+
   insertAudit(row: Row): void {
     this.run(
       `INSERT INTO audit_log (id, at, actor, action, entity, entity_id, ip, meta_json)

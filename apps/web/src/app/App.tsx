@@ -12,6 +12,7 @@ import {
   Sparkles,
   Activity as ActivityIcon,
   Package,
+  FileText,
   Settings as SettingsIcon,
   Menu,
   X,
@@ -42,6 +43,7 @@ import AssetsPage from "@/pages/Assets";
 import ActivityPage from "@/pages/Activity";
 import DialoguesPage from "@/pages/Dialogues";
 import TimelinePage from "@/pages/Timeline";
+import LogsPage from "@/pages/Logs";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -51,6 +53,7 @@ const NAV = [
   { to: "/activity", label: "Действия", icon: ActivityIcon },
   { to: "/dialogues", label: "Диалоги", icon: Sparkles },
   { to: "/timeline", label: "Таймлайн", icon: Video },
+  { to: "/logs", label: "Логи", icon: FileText },
   { to: "/library", label: "Библиотека", icon: Library },
   { to: "/annotation", label: "Разметка", icon: PenTool },
   { to: "/datasets", label: "Датасеты", icon: Database },
@@ -193,6 +196,7 @@ export default function App() {
           <Route path="/activity" element={<ActivityPage />} />
           <Route path="/dialogues" element={<DialoguesPage />} />
           <Route path="/timeline" element={<TimelinePage />} />
+          <Route path="/logs" element={<LogsPage />} />
           <Route path="/cameras" element={<Cameras />} />
           <Route path="/zones" element={<Zones />} />
           <Route path="/alerts" element={<Alerts />} />

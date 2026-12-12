@@ -32,7 +32,12 @@ interface WorkerMetrics {
   zones?: string[];
   tracks?: number;
   error?: string | null;
+  hands_error?: string;
+  objects_error?: string;
+  model_switched?: string;
 }
+
+export type CameraLogLevel = "debug" | "info" | "warn" | "error";
 
 export interface ZoneDef {
   id: string;
@@ -53,6 +58,13 @@ export interface LiveDeps {
   onTracks?: (cameraId: number, tracks: Track[]) => void;
   onInteractions?: (cameraId: number, events: unknown[]) => void;
   onActivity?: (cameraId: number, events: unknown[]) => void;
+  onLog?: (
+    cameraId: number,
+    level: CameraLogLevel,
+    event: string,
+    message: string,
+    meta?: Record<string, unknown>,
+  ) => void;
 }
 
 export interface LiveStatus {
@@ -96,6 +108,8 @@ export class LiveBridge {
   private readonly activityEngine = new ActivityEngine();
   private zoneCache: ZoneDef[] = [];
   private zonesFetchedAt = 0;
+  private lastLoggedStatus = "";
+  private lastFrameLogAt = 0;
 
   private readonly zoneInside = new Set<string>();
   private readonly zoneEnter = new Map<string, number>();
@@ -144,6 +158,8 @@ export class LiveBridge {
     this.metrics = { status: "starting", camera_id: this.cameraId };
     this.modelStatus = "loading";
     this.lastFrameAt = null;
+    this.lastFrameLogAt = 0;
+    this.log("info", "worker_start", "Запуск воркера камеры");
     const env = {
       ...process.env,
       CAMERA_URLS: JSON.stringify(this.config.cameraUrls),
@@ -181,6 +197,12 @@ export class LiveBridge {
       if (!this.expectedStop && code !== 0) {
         this.metrics.error = `Python worker exited with code ${code}`;
       }
+      this.log(
+        this.expectedStop || code === 0 ? "info" : "error",
+        "worker_exit",
+        `Воркер завершился: code=${code ?? "signal"}, expected=${this.expectedStop}`,
+        { code, expected: this.expectedStop },
+      );
       this.clearWatchdog();
     });
     this.startWatchdog();
@@ -191,6 +213,7 @@ export class LiveBridge {
     this.expectedStop = true;
     this.clearWatchdog();
     this.flushActivities();
+    this.log("info", "worker_stop", "Остановка воркера камеры");
     if (!this.child) return;
     this.send({ stop: true });
     const child = this.child;
@@ -201,12 +224,16 @@ export class LiveBridge {
   }
 
   /** Перезапуск воркера без перезапуска API (используется сторожем и кнопкой «Перезапустить»). */
-  restart(): void {
+  restart(reason = "manual"): void {
     this.reconnects += 1;
     const wasRunning = this.isRunning();
     this.expectedStop = true;
     this.clearWatchdog();
     this.flushActivities();
+    this.log("warn", "worker_restart", `Перезапуск воркера: ${reason}`, {
+      reason,
+      reconnects: this.reconnects,
+    });
     const child = this.child;
     if (child) {
       try {
@@ -310,12 +337,12 @@ export class LiveBridge {
         : now - this.lastFrameAt > threshold;
       if (stale) {
         this.metrics.error = "Поток не отдаёт кадры — воркер перезапущен";
-        this.restart();
+        this.restart("stale");
         return;
       }
       if (shouldRestartForMemory(Number(this.metrics.rss_mb ?? 0), this.config.maxWorkerRssMb)) {
         this.metrics.error = `Воркер превысил лимит памяти ${this.config.maxWorkerRssMb} МБ — перезапуск`;
-        this.restart();
+        this.restart("memory");
       }
     }, WATCHDOG_INTERVAL_MS);
     this.watchdog.unref();
@@ -388,6 +415,19 @@ export class LiveBridge {
     };
   }
 
+  private log(
+    level: CameraLogLevel,
+    event: string,
+    message: string,
+    meta?: Record<string, unknown>,
+  ): void {
+    try {
+      this.deps.onLog?.(this.cameraId, level, event, message, meta);
+    } catch {
+      /* логирование не должно ронять поток */
+    }
+  }
+
   private send(msg: Record<string, unknown>): void {
     if (!this.child || this.child.exitCode !== null) return;
     try {
@@ -406,6 +446,16 @@ export class LiveBridge {
     this.latest = parsed.jpeg;
     const frameFid = parsed.header?.fid ?? this.seq + 1;
     const wallMs = parsed.header?.wall_ms ?? Date.now();
+    const now = Date.now();
+    if (this.lastFrameLogAt === 0) {
+      this.log("info", "first_frame", `Первый кадр камеры ${this.cameraId}`, { fid: frameFid });
+    } else if (now - this.lastFrameLogAt > 5_000) {
+      this.log("warn", "frame_gap", `Разрыв кадров ${now - this.lastFrameLogAt} мс`, {
+        gap_ms: now - this.lastFrameLogAt,
+        fid: frameFid,
+      });
+    }
+    this.lastFrameLogAt = now;
     this.ring.push({
       fid: frameFid,
       ts_ms: parsed.header?.ts_ms ?? Date.now(),
@@ -514,6 +564,27 @@ export class LiveBridge {
           this.metrics = { ...this.metrics, ...meta };
           if (meta.status === "connected") this.modelStatus = "loaded";
           if (Array.isArray(meta.zones)) this.handleZones(meta.zones);
+          if (meta.status && meta.status !== this.lastLoggedStatus) {
+            this.log(
+              meta.status === "connected" ? "info" : "warn",
+              "status",
+              meta.status,
+              { status: meta.status, src_fps: meta.src_fps, proc_fps: meta.proc_fps },
+            );
+            this.lastLoggedStatus = meta.status;
+          }
+          if (meta.error) {
+            this.log("error", "worker_error", String(meta.error), { error: meta.error });
+          }
+          if (meta.hands_error) {
+            this.log("error", "hands_error", String(meta.hands_error));
+          }
+          if (meta.objects_error) {
+            this.log("error", "objects_error", String(meta.objects_error));
+          }
+          if (meta.model_switched) {
+            this.log("info", "model_switched", `Модель: ${meta.model_switched}`);
+          }
         } catch {
           /* некорректная метрика — пропускаем */
         }

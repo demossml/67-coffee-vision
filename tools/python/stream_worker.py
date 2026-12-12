@@ -15,6 +15,10 @@ import sys
 import threading
 import time
 
+# go2rtc отдаёт RTP по UDP, но в этой сети UDP-путь до RTSP-сервера
+# периодически «зависает» (read udp i/o timeout). TCP стабильнее.
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
+
 import cv2
 
 from pose import PoseDetector, HandDetector, FaceDetector, draw_pose, draw_hand, draw_face, pose_bbox

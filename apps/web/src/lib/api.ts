@@ -355,6 +355,16 @@ export type DialogueRow = {
   created_at: string;
 };
 
+export type CameraLogRow = {
+  id: string;
+  at: string;
+  source_id?: number | null;
+  level: "debug" | "info" | "warn" | "error" | string;
+  event: string;
+  message: string;
+  meta_json?: string | null;
+};
+
 export type ProjectRow = {
   id: string;
   name: string;
@@ -465,6 +475,13 @@ export const api = {
       }[];
       total: number;
     }>("/api/v1/vlm-models"),
+  cameraLogs: (params: { source_id?: number; level?: string; limit?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.source_id !== undefined) q.set("source_id", String(params.source_id));
+    if (params.level) q.set("level", params.level);
+    if (params.limit) q.set("limit", String(params.limit));
+    return req<{ items: CameraLogRow[]; total: number }>(`/api/v1/logs/cameras?${q.toString()}`);
+  },
   projects: () => req<{ items: ProjectRow[]; total: number }>("/api/v1/projects"),
   createProject: (body: { name: string; settings?: Record<string, unknown> }) =>
     req<ProjectRow>("/api/v1/projects", {

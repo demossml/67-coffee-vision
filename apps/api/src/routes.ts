@@ -452,6 +452,27 @@ export function createV1(ctx: ApiContext): Hono {
   );
 
   // ---------- sources ----------
+  v1.get("/logs/cameras", (c) => {
+    const sourceId = c.req.query("source_id");
+    const level = c.req.query("level");
+    const limit = Math.max(1, Math.min(2000, Number(c.req.query("limit")) || 300));
+    const items = db.listCameraLogs({
+      sourceId: sourceId ? Number(sourceId) : undefined,
+      level: level || undefined,
+      limit,
+    });
+    return c.json({ items, total: items.length });
+  });
+
+  v1.get("/sources/:id/logs", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const level = c.req.query("level");
+    const limit = Math.max(1, Math.min(2000, Number(c.req.query("limit")) || 300));
+    const items = db.listCameraLogs({ sourceId: id, level: level || undefined, limit });
+    return c.json({ items, total: items.length });
+  });
+
   v1.get("/sources", (c) => {
     const items = listSources(db).map((source) => {
       const st = live.getStatusFor(source.id);

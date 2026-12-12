@@ -86,6 +86,15 @@ const live = new WorkerPool(config, {
       }
     }
   },
+  onLog: (cameraId, level, event, message, meta) => {
+    db.insertCameraLog({
+      source_id: cameraId,
+      level,
+      event,
+      message,
+      meta: meta ?? null,
+    });
+  },
   onActivity: (cameraId, events) => {
     for (const raw of events) {
       const e = raw as {
