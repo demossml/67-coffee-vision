@@ -27,6 +27,12 @@ export default function Live() {
     if (!enabled.some((source) => source.id === selected)) setSelected(enabled[0].id);
   }, [sources.data, selected]);
 
+  useEffect(() => {
+    // При смене источника старый fid/пауза невалидны.
+    setPaused(false);
+    setFid(null);
+  }, [selected]);
+
   const start = useMutation({
     mutationFn: (id: number) => api.startSource(id),
     onSuccess: () => {

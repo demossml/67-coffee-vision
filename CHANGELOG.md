@@ -9,6 +9,7 @@
 - `LiveStage` для Mac и телефона: пауза, zoom/pan/fit, bbox, контекстное меню/long-press, in/out, клип, действие, live-датасет.
 - Live отбрасывает битые JPEG и пишет `invalid_frame`; авто-выбор камеры требует свежий кадр (<5 с), а не только `connected`.
 - Live больше не прыгает между камерами после первичного выбора; MJPEG переподключается по `reconnect=N`; memory-restart пишет RSS в лог.
+- RSS воркера теперь текущий, а не пик `ru_maxrss`; три битых кадра подряд перезапускают воркер; при смене камеры сбрасывается пауза/fid.
 - Live-аннотации: `live_object_annotations`, `live_action_annotations`, `dataset_live_items` (026).
 - API live-аннотаций и `/datasets/:id/live-export`.
 - Capture from/to + server pin + annotation_ids; `/buffer/meta/:fid`.

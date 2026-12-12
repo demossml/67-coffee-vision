@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import resource
+import subprocess
 import sys
 import threading
 import time
@@ -43,6 +44,24 @@ def emit_frame(jpeg: bytes, header: dict | None = None, burned: bytes | None = N
         sys.stdout.buffer.flush()
     except (BrokenPipeError, OSError):
         pass
+
+
+def current_rss_mb() -> float:
+    """Текущий RSS, не пик (ru_maxrss не уменьшается и вызывает ложные рестарты)."""
+    try:
+        if sys.platform == "linux":
+            with open("/proc/self/statm", "r", encoding="ascii") as fh:
+                pages = int(fh.read().split()[1])
+            return pages * os.sysconf("SC_PAGE_SIZE") / (1024 * 1024)
+        out = subprocess.check_output(
+            ["ps", "-o", "rss=", "-p", str(os.getpid())],
+            text=True,
+            timeout=2,
+        ).strip()
+        return float(out) / 1024.0
+    except Exception:
+        value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return value / (1024 * 1024) if sys.platform == "darwin" else value / 1024
 
 
 def main() -> None:
@@ -308,8 +327,7 @@ def main() -> None:
                     proc_t = now
                     proc_n = 0
 
-                rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-                rss_mb = rss_mb / (1024 * 1024) if sys.platform == "darwin" else rss_mb / 1024
+                rss_mb = current_rss_mb()
                 log_meta(
                     status=status,
                     camera_id=current_camera,

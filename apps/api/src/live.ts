@@ -111,6 +111,7 @@ export class LiveBridge {
   private lastLoggedStatus = "";
   private lastFrameLogAt = 0;
   private lastInvalidFrameLogAt = 0;
+  private invalidFrames = 0;
 
   private readonly zoneInside = new Set<string>();
   private readonly zoneEnter = new Map<string, number>();
@@ -457,16 +458,24 @@ export class LiveBridge {
       clean[clean.length - 1] === 0xd9;
     if (!isJpeg) {
       const now = Date.now();
+      this.invalidFrames += 1;
       this.metrics.error = "Поток отдал не JPEG-кадр";
       if (now - this.lastInvalidFrameLogAt > 5_000) {
         this.log("error", "invalid_frame", `Некорректный JPEG: len=${clean.length}`, {
           head: clean.subarray(0, 16).toString("hex"),
           header: Boolean(parsed.header),
+          consecutive: this.invalidFrames,
         });
         this.lastInvalidFrameLogAt = now;
       }
+      if (this.invalidFrames >= 3) {
+        this.invalidFrames = 0;
+        this.log("error", "invalid_frame_restart", "Три битых кадра подряд - перезапуск воркера");
+        this.restart("invalid_frames");
+      }
       return;
     }
+    this.invalidFrames = 0;
     this.latest = parsed.jpeg;
     const frameFid = parsed.header?.fid ?? this.seq + 1;
     const wallMs = parsed.header?.wall_ms ?? Date.now();
