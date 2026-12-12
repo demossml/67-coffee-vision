@@ -11,9 +11,16 @@ export default function Live() {
 
   useEffect(() => {
     const enabled = (sources.data ?? []).filter((source) => source.enabled);
-    if (enabled.length > 0 && !enabled.some((source) => source.id === selected)) {
-      setSelected(enabled[0].id);
+    if (enabled.length === 0) return;
+    const current = enabled.find((source) => source.id === selected);
+    const healthy = enabled.find(
+      (source) => source.status === "connected" && source.frame_age_ms != null,
+    );
+    if (healthy && (!current || current.status !== "connected")) {
+      setSelected(healthy.id);
+      return;
     }
+    if (!current) setSelected(enabled[0].id);
   }, [sources.data, selected]);
 
   const start = useMutation({
@@ -149,13 +156,22 @@ export default function Live() {
             ))}
           </div>
 
-          <div className="bg-black rounded-xl overflow-hidden aspect-video shadow-sm border border-black/10">
+          <div className="relative bg-black rounded-xl overflow-hidden aspect-video shadow-sm border border-black/10">
             <img
               key={paused && effectiveFid ? api.bufferFrameUrl(selected, effectiveFid) : streamSrc}
               src={paused && effectiveFid ? api.bufferFrameUrl(selected, effectiveFid) : streamSrc}
               alt={`Поток камеры ${selected}`}
               className="w-full h-full object-contain"
             />
+            {(liveInfo.data?.buffer.frames ?? 0) === 0 ? (
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/60 px-4 text-center text-sm text-white/80">
+                <span className="font-medium">Нет кадров от камеры {selected}</span>
+                <span className="text-xs text-white/60">
+                  {sources.data?.find((source) => source.id === selected)?.status ?? "нет статуса"} ·
+                  проверьте поток go2rtc / Wi-Fi камеры
+                </span>
+              </div>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-sm">
