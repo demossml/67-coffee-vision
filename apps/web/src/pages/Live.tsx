@@ -172,6 +172,10 @@ export default function Live() {
                 setFid(latestFid);
               }
             }}
+            onFidChange={(next) => {
+              setPaused(true);
+              setFid(Math.max(1, Math.min(latestFid ?? next, next)));
+            }}
             noFrames={(liveInfo.data?.buffer.frames ?? 0) === 0}
           />
 

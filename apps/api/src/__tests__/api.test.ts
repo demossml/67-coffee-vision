@@ -202,6 +202,34 @@ describe("API smoke", () => {
     expect(row.catalog_id).toBe(asset.id);
   });
 
+  it("barista не может создавать live-аннотации", async () => {
+    process.env.BARISTA_PIN = "3333";
+    try {
+      const { app, live } = makeApp();
+      live.bridge(1).ring.push({
+        fid: 1,
+        ts_ms: 1,
+        wall_ms: 1,
+        jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+        meta: null,
+      });
+      const login = await app.request("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: "3333" }),
+      });
+      const cookie = login.headers.get("set-cookie")?.split(";")[0] ?? "";
+      const res = await app.request("/api/v1/sources/1/live-annotations/objects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie },
+        body: JSON.stringify({ fid: 1, bbox: [0.1, 0.1, 0.2, 0.2], class_id: "cup" }),
+      });
+      expect(res.status).toBe(403);
+    } finally {
+      delete process.env.BARISTA_PIN;
+    }
+  });
+
   it("live bbox и действие сохраняются и уходят в датасет", async () => {
     const { app, db, live } = makeApp();
     live.bridge(1).ring.push({

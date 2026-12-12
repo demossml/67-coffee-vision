@@ -20,6 +20,7 @@ interface Props {
   paused: boolean;
   fid: number | null;
   onPause: () => void;
+  onFidChange?: (fid: number) => void;
   noFrames?: boolean;
 }
 
@@ -34,7 +35,7 @@ function pointInBox(px: number, py: number, box: Box): boolean {
   return px >= box[0] && py >= box[1] && px <= box[2] && py <= box[3];
 }
 
-export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid, onPause, noFrames = false }: Props) {
+export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid, onPause, onFidChange, noFrames = false }: Props) {
   const qc = useQueryClient();
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -77,6 +78,34 @@ export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid,
       api.bufferMeta(sourceId, fid).then((meta) => api.pinBuffer(sourceId, meta.wall_ms)).catch(() => undefined);
     }
   }, [paused, fid, sourceId]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName)) return;
+      if (event.code === "Space") {
+        event.preventDefault();
+        onPause();
+        return;
+      }
+      if (event.key === "Escape") {
+        setMenuAt(null);
+        return;
+      }
+      if (!paused || fid == null) return;
+      if (event.key === "+" || event.key === "=") zoomBy(1.25);
+      if (event.key === "-") zoomBy(0.8);
+      if (event.key === "i" || event.key === "I") setInFid(fid);
+      if (event.key === "o" || event.key === "O") setOutFid(fid);
+      if (event.key === "ArrowLeft") onFidChange?.(Math.max(1, fid - 1));
+      if (event.key === "ArrowRight") onFidChange?.(fid + 1);
+      if (event.key === "l" || event.key === "L" || event.key === "b" || event.key === "B") {
+        openMenu(window.innerWidth / 2 - 160, 120);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   useEffect(() => {
     if (paused && fid) {

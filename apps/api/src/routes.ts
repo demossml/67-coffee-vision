@@ -52,6 +52,7 @@ import { REPO_ROOT } from "./python.js";
 import { clipRange, extractClip } from "./clips.js";
 import { encodeJpegFrames } from "./captures.js";
 import { parseReceipts } from "./pos_import.js";
+import { readCookie, verifyToken } from "./auth.js";
 import { classCoverage, splitByVideo } from "./datasets.js";
 import { expiredRows } from "./retention.js";
 import { mjpegResponse } from "./mjpeg.js";
@@ -1004,6 +1005,7 @@ export function createV1(ctx: ApiContext): Hono {
     const frameKey = `live/frames/${annotationId}.jpg`;
     blob.putBytes(frameKey, frame.jpeg);
     const frameMeta = (frame.meta ?? {}) as { w?: number; h?: number };
+    const actor = (verifyToken(readCookie(c.req.header("cookie"))) ?? "anonymous");
     const created = db.insertLiveObject({
       id: annotationId,
       camera_id: id,
@@ -1020,7 +1022,9 @@ export function createV1(ctx: ApiContext): Hono {
       frame_key: frameKey,
       width: frameMeta.w ?? config.settings.processWidth,
       height: frameMeta.h ?? config.settings.processHeight,
+      created_by: actor,
     });
+    db.insertAudit({ actor, action: "live_object", entity: "camera", entity_id: String(id), meta: { annotation_id: created.id } });
     return c.json({ ...created, bbox: JSON.parse(String(created.bbox_json)) }, 201);
   });
 
@@ -1046,22 +1050,23 @@ export function createV1(ctx: ApiContext): Hono {
     const id = Number(c.req.param("id"));
     if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
     const body = c.req.valid("json");
-    return c.json(
-      db.insertLiveAction({
-        camera_id: id,
-        start_wall_ms: body.start_wall_ms,
-        end_wall_ms: body.end_wall_ms,
-        start_fid: body.start_fid ?? null,
-        end_fid: body.end_fid ?? null,
-        action_class_id: body.action_class_id,
-        track_id: body.track_id ?? null,
-        object_annotation_id: body.object_annotation_id ?? null,
-        note: body.note ?? null,
-        capture_id: body.capture_id ?? null,
-        status: body.status ?? "confirmed",
-      }),
-      201,
-    );
+    const actor = (verifyToken(readCookie(c.req.header("cookie"))) ?? "anonymous");
+    const created = db.insertLiveAction({
+      created_by: actor,
+      camera_id: id,
+      start_wall_ms: body.start_wall_ms,
+      end_wall_ms: body.end_wall_ms,
+      start_fid: body.start_fid ?? null,
+      end_fid: body.end_fid ?? null,
+      action_class_id: body.action_class_id,
+      track_id: body.track_id ?? null,
+      object_annotation_id: body.object_annotation_id ?? null,
+      note: body.note ?? null,
+      capture_id: body.capture_id ?? null,
+      status: body.status ?? "confirmed",
+    });
+    db.insertAudit({ actor, action: "live_action", entity: "camera", entity_id: String(id), meta: { annotation_id: created.id } });
+    return c.json(created, 201);
   });
 
   v1.patch("/live-annotations/objects/:id", jsonBody(LiveObjectPatchSchema), (c) => {
@@ -1096,6 +1101,7 @@ export function createV1(ctx: ApiContext): Hono {
         split: body.split ?? "train",
         frame_key: row.frame_key ?? null,
       });
+      db.insertAudit({ actor: (verifyToken(readCookie(c.req.header("cookie"))) ?? "anonymous"), action: "live_to_dataset", entity: "dataset", entity_id: body.dataset_id, meta: { kind: "object", annotation_id: row.id } });
       return c.json({ ok: true, item }, 201);
     }
 
@@ -1135,6 +1141,13 @@ export function createV1(ctx: ApiContext): Hono {
       dataset_id: body.dataset_id,
       split: body.split ?? "train",
       capture_id: capture.id,
+    });
+    db.insertAudit({
+      actor: verifyToken(readCookie(c.req.header("cookie"))) ?? "anonymous",
+      action: "live_to_dataset",
+      entity: "dataset",
+      entity_id: body.dataset_id,
+      meta: { kind: "action", annotation_id: action.id, capture_id: capture.id },
     });
     return c.json({ ok: true, job, action_id: action.id, capture_id: capture.id }, 202);
   });

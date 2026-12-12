@@ -3,6 +3,9 @@
 ## Unreleased — интерактивный Live
 
 ### Добавлено
+- Action pipeline: `to-dataset` создаёт capture → `videos(synthetic=1)` → `analyze_video` → pose JSONL → `annotations` → `dataset_items`.
+- `prepare_object_dataset.py`: COCO/YOLO из live-export.
+- Pinch zoom, keyboard shortcuts, audit live-annotations/to-dataset.
 - `LiveStage` для Mac и телефона: пауза, zoom/pan/fit, bbox, контекстное меню/long-press, in/out, клип, действие, live-датасет.
 - Live-аннотации: `live_object_annotations`, `live_action_annotations`, `dataset_live_items` (026).
 - API live-аннотаций и `/datasets/:id/live-export`.
