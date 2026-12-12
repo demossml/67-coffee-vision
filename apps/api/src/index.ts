@@ -13,7 +13,7 @@ import { makeHandlers } from "./handlers.js";
 import { JobRunner } from "./jobs.js";
 import { EventGate } from "./eventgate.js";
 import { WorkerPool } from "./live.js";
-import { applySourcesToConfig, seedSources } from "./sources.js";
+import { applySourcesToConfig, listSources, seedSources } from "./sources.js";
 import { REPO_ROOT } from "./python.js";
 
 // .env загружаем до Config: иначе CAMERA*_URL, PIN и MIRAGE_ENABLED игнорируются.
@@ -218,7 +218,8 @@ audio = new AudioBridge(config, {
 });
 const app = createApp({ config, db, blob, live, jobs, audio });
 
-live.start(1);
+const primarySource = listSources(db).find((source) => Boolean(source.enabled))?.id ?? 1;
+live.start(primarySource);
 audio.start();
 
 const server = serve(
