@@ -24,19 +24,18 @@ fi
 echo "  модель: $(wc -c < models/pose_landmarker_lite.task | tr -d ' ') байт"
 
 if [ ! -f models/hand_landmarker.task ]; then
-  if [ ! -f models/efficientdet_lite0.task ]; then
-  echo "=== Object Detector ==="
-  curl -sL -o models/efficientdet_lite0.task \
-    "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float32/1/efficientdet_lite0.task"
-  echo "  модель: $(wc -c < models/efficientdet_lite0.task | tr -d ' ') байт"
-fi
-
-echo "=== Hand Landmarker ==="
+  echo "=== Hand Landmarker ==="
   curl -sL -o models/hand_landmarker.task \
     "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
   echo "  модель: $(wc -c < models/hand_landmarker.task | tr -d ' ') байт"
 fi
 
+if [ ! -f models/efficientdet_lite0.tflite ]; then
+  echo "=== Object Detector ==="
+  curl -sL -o models/efficientdet_lite0.tflite \
+    "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float32/1/efficientdet_lite0.tflite"
+  echo "  модель: $(wc -c < models/efficientdet_lite0.tflite | tr -d ' ') байт"
+fi
 
 if [ ! -f models/face_landmarker.task ]; then
   echo "=== Face Landmarker (optional) ==="

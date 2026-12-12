@@ -92,6 +92,7 @@ class HandDetector:
             model_path, num_hands, min_detection, min_presence, min_tracking,
             "GPU" if delegate.upper() == "GPU" else "CPU",
         )
+        self._timestamp_ms = 0
 
     def _create(self, model_path, num_hands, min_detection, min_presence, min_tracking, delegate):
         try:
@@ -127,7 +128,6 @@ class HandDetector:
                     min_tracking_confidence=min_tracking,
                 )
             )
-        self._timestamp_ms = 0
 
     def detect(self, rgb, timestamp_ms: int):
         if timestamp_ms <= self._timestamp_ms:

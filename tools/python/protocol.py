@@ -86,6 +86,7 @@ class Commands:
         "jpeg_quality",
         "pose_overlay",
         "show_points",
+        "hand_overlay",
         "camera_id",
         "zones",
     )
@@ -99,6 +100,7 @@ class Commands:
             "jpeg_quality": env_num("JPEG_QUALITY", 85, int),
             "pose_overlay": os.environ.get("POSE_OVERLAY", "1") != "0",
             "show_points": os.environ.get("SHOW_POINTS", "1") != "0",
+            "hand_overlay": os.environ.get("HAND_OVERLAY", "1") != "0",
             "camera_id": env_num("CAMERA_ID", 1, int),
             "zones": [],
         }

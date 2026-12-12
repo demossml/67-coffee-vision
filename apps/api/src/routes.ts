@@ -12,6 +12,8 @@ import { Hono } from "hono";
 import {
   AnnotationCreateSchema,
   AnnotationPatchSchema,
+  AssetCreateSchema,
+  AssetEventCreateSchema,
   AssistantQuerySchema,
   DatasetCreateSchema,
   EventBatchSchema,
@@ -20,6 +22,11 @@ import {
   CaptureCreateSchema,
   MarkerCreateSchema,
   ModelRegisterSchema,
+  ObjectAnnotationCreateSchema,
+  ProjectCreateSchema,
+  ProjectPatchSchema,
+  TimelineItemCreateSchema,
+  TrackCreateSchema,
   ReconcilePatchSchema,
   SettingsPatchSchema,
   ShiftCreateSchema,
@@ -33,6 +40,7 @@ import {
 import type { BlobStore } from "./blob.js";
 import type { Config, RuntimeSettings } from "./config.js";
 import { newId, nowIso, type Db, type Row } from "./db.js";
+import type { AudioBridge } from "./audio.js";
 import type { JobRunner } from "./jobs.js";
 import { answerQuestion } from "./assistant.js";
 import { REPO_ROOT } from "./python.js";
@@ -73,6 +81,7 @@ export interface ApiContext {
   blob: BlobStore;
   live: WorkerPool;
   jobs: JobRunner;
+  audio?: AudioBridge | null;
 }
 
 const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".avi", ".mkv", ".webm"]);
@@ -85,6 +94,27 @@ function safeJson(value: unknown): unknown {
     return null;
   }
 }
+
+/** API-ключи настроек → ключи диапазонов в shared. */
+const LIMIT_KEYS = {
+  analysis_fps: "analysis_fps",
+  stream_jpeg_quality: "stream_jpeg_quality",
+  process_width: "process_width",
+  process_height: "process_height",
+  stream_max_fps: "stream_max_fps",
+  retention_video_days: "retention_video_days",
+  retention_clip_days: "retention_clip_days",
+  num_poses: "pose_num_poses",
+  min_detection: "pose_min_detection",
+  min_presence: "pose_min_presence",
+  min_tracking: "pose_min_tracking",
+  num_hands: "hand_num_hands",
+  object_min_score: "object_min_score",
+  object_every_n: "object_every_n",
+  hand_min_detection: "hand_min_detection",
+  hand_min_presence: "hand_min_presence",
+  hand_min_tracking: "hand_min_tracking",
+} as const satisfies Record<string, keyof typeof SETTING_RANGES>;
 
 function settingsPayload(s: RuntimeSettings): Record<string, unknown> {
   return {
@@ -100,6 +130,11 @@ function settingsPayload(s: RuntimeSettings): Record<string, unknown> {
     min_presence: s.minPresence,
     min_tracking: s.minTracking,
     num_hands: s.numHands,
+    hands_enabled: s.handsEnabled,
+    hand_overlay: s.handOverlay,
+    objects_enabled: s.objectsEnabled,
+    object_min_score: s.objectMinScore,
+    object_every_n: s.objectEveryN,
     hand_min_detection: s.handMinDetection,
     hand_min_presence: s.handMinPresence,
     hand_min_tracking: s.handMinTracking,
@@ -113,7 +148,10 @@ function settingsPayload(s: RuntimeSettings): Record<string, unknown> {
     pose_overlay: s.poseOverlay,
     show_points: s.showPoints,
     limits: Object.fromEntries(
-      Object.entries(SETTING_RANGES).map(([k, r]) => [k, [r.min, r.max]]),
+      Object.entries(LIMIT_KEYS).map(([apiKey, rangeKey]) => [
+        apiKey,
+        [SETTING_RANGES[rangeKey].min, SETTING_RANGES[rangeKey].max],
+      ]),
     ),
   };
 }
@@ -217,7 +255,7 @@ function rangeResponse(
 
 
 export function createV1(ctx: ApiContext): Hono {
-  const { config, db, blob, live, jobs } = ctx;
+  const { config, db, blob, live, jobs, audio } = ctx;
   const mirage = new MirageService(db, config);
   const v1 = new Hono();
 
@@ -313,12 +351,48 @@ export function createV1(ctx: ApiContext): Hono {
       deletedCaptures.push(id);
     }
 
+    const audioSessions = expiredRows(db.rows<Row>("SELECT * FROM audio_sessions"), clipDays);
+    const deletedAudio: string[] = [];
+    for (const session of audioSessions) {
+      const id = String(session.id);
+      if (session.status === "recording") {
+        skipped.push({ id, reason: "идёт запись" });
+        continue;
+      }
+      if (!dryRun) {
+        if (session.wav_key) blob.delete(String(session.wav_key));
+        db.deleteAudioSession(id);
+      }
+      deletedAudio.push(id);
+    }
+
+    const renders = expiredRows(db.listRenders(), clipDays);
+    const deletedRenders: string[] = [];
+    for (const render of renders) {
+      const id = String(render.id);
+      if (Number(render.pinned) === 1) {
+        skipped.push({ id, reason: "закреплён" });
+        continue;
+      }
+      if (!dryRun) {
+        if (render.path_key) blob.delete(String(render.path_key));
+        db.run("DELETE FROM renders WHERE id=?", id);
+      }
+      deletedRenders.push(id);
+    }
+
     return c.json({
       ok: true,
       dry_run: dryRun,
       policy: { video_days: days, clip_days: clipDays },
-      candidates: { videos: videos.length, clips: clips.length, captures: captures.length },
-      deleted: { ...deleted, captures: deletedCaptures },
+      candidates: {
+        videos: videos.length,
+        clips: clips.length,
+        captures: captures.length,
+        audio: audioSessions.length,
+        renders: renders.length,
+      },
+      deleted: { ...deleted, captures: deletedCaptures, audio: deletedAudio, renders: deletedRenders },
       skipped,
     });
   });
@@ -541,6 +615,227 @@ export function createV1(ctx: ApiContext): Hono {
     return c.json({ items, total: items.length });
   });
 
+  // ---------- assets / object events ----------
+  // ---------- projects / timeline ----------
+  v1.get("/projects", (c) => {
+    const items = db.listProjects();
+    return c.json({ items, total: items.length });
+  });
+
+  v1.post("/projects", jsonBody(ProjectCreateSchema), (c) => {
+    const body = c.req.valid("json");
+    return c.json(db.insertProject({ ...body, site_id: config.siteId }), 201);
+  });
+
+  v1.get("/projects/:id", (c) => {
+    const project = db.getProject(c.req.param("id"));
+    if (!project) throw new ApiError(404, "Проект не найден");
+    return c.json({
+      ...project,
+      tracks: db.listTimelineTracks(String(project.id)),
+      items: db.listTimelineItems(String(project.id)),
+      renders: db.listRenders(String(project.id)),
+    });
+  });
+
+  v1.patch("/projects/:id", jsonBody(ProjectPatchSchema), (c) => {
+    const project = db.getProject(c.req.param("id"));
+    if (!project) throw new ApiError(404, "Проект не найден");
+    const body = c.req.valid("json");
+    const settings = {
+      ...(JSON.parse(String(project.settings_json ?? "{}")) as Record<string, unknown>),
+      ...(body.settings ?? {}),
+    };
+    db.run(
+      "UPDATE projects SET name=?, settings_json=?, updated_at=? WHERE id=?",
+      body.name ?? project.name,
+      JSON.stringify(settings),
+      nowIso(),
+      project.id,
+    );
+    return c.json(db.getProject(String(project.id))!);
+  });
+
+  v1.post("/projects/:id/tracks", jsonBody(TrackCreateSchema), (c) => {
+    const project = db.getProject(c.req.param("id"));
+    if (!project) throw new ApiError(404, "Проект не найден");
+    return c.json(db.insertTrack({ ...c.req.valid("json"), project_id: project.id }), 201);
+  });
+
+  v1.post("/projects/:id/items", jsonBody(TimelineItemCreateSchema), (c) => {
+    const project = db.getProject(c.req.param("id"));
+    if (!project) throw new ApiError(404, "Проект не найден");
+    const body = c.req.valid("json");
+    const track = db.one<Row>("SELECT * FROM timeline_tracks WHERE id=? AND project_id=?", body.track_id, project.id);
+    if (!track) throw new ApiError(404, "Дорожка не найдена в проекте");
+    if (body.source_kind === "video" && !db.getVideo(body.source_id)) throw new ApiError(404, "Видео не найдено");
+    if (body.source_kind === "clip" && !db.getClip(body.source_id)) throw new ApiError(404, "Клип не найден");
+    if (body.source_kind === "capture" && !db.getCapture(body.source_id)) throw new ApiError(404, "Захват не найден");
+    return c.json(db.insertTimelineItem({ ...body, track_id: body.track_id }), 201);
+  });
+
+  v1.delete("/projects/:id/items/:itemId", (c) => {
+    if (!db.deleteTimelineItem(c.req.param("id"), c.req.param("itemId"))) {
+      throw new ApiError(404, "Сегмент не найден");
+    }
+    return c.json({ ok: true });
+  });
+
+  v1.delete("/projects/:id/tracks/:trackId", (c) => {
+    if (!db.deleteTimelineTrack(c.req.param("id"), c.req.param("trackId"))) {
+      throw new ApiError(404, "Дорожка не найдена");
+    }
+    return c.json({ ok: true });
+  });
+
+  v1.post("/projects/:id/render", (c) => {
+    const project = db.getProject(c.req.param("id"));
+    if (!project) throw new ApiError(404, "Проект не найден");
+    const render = db.insertRender({ project_id: project.id, status: "queued" });
+    const job = jobs.enqueue("render_timeline", {
+      render_id: render.id,
+      project_id: project.id,
+    });
+    return c.json({ render, job }, 202);
+  });
+
+  v1.get("/renders", (c) => {
+    const projectId = c.req.query("project_id");
+    const items = db.listRenders(projectId || undefined);
+    return c.json({ items, total: items.length });
+  });
+
+  v1.get("/renders/:id/file", (c) => {
+    const row = db.getRender(c.req.param("id"));
+    if (!row || !row.path_key) throw new ApiError(404, "Рендер не найден");
+    const path = blob.path(String(row.path_key));
+    if (!existsSync(path)) throw new ApiError(404, "Файл рендера отсутствует");
+    const range = c.req.header("range");
+    if (range) {
+      const ranged = rangeResponse(path, "video/mp4", range);
+      if (ranged) return ranged;
+    }
+    return fileResponse(path, "video/mp4");
+  });
+
+  // ---------- audio / transcripts ----------
+  v1.get("/audit", (c) => {
+    const items = db.listAudit(Math.max(1, Math.min(1000, Number(c.req.query("limit")) || 200)));
+    return c.json({ items, total: items.length });
+  });
+
+  v1.get("/audio/status", (c) => c.json(audio?.status() ?? { enabled: false, running: false, active_session_id: null, error: null }));
+
+  v1.get("/audio/sessions", (c) => {
+    const limit = Math.max(1, Math.min(1000, Number(c.req.query("limit")) || 100));
+    const items = db.listAudioSessions(limit);
+    return c.json({ items, total: items.length });
+  });
+
+  v1.post("/audio/trigger", async (c) => {
+    if (!audio) throw new ApiError(503, "Аудио не сконфигурировано");
+    let cameraId = 1;
+    let zoneId: string | null = null;
+    try {
+      const body = (await c.req.json()) as { camera_id?: number; zone_id?: string };
+      cameraId = Number(body?.camera_id ?? 1);
+      zoneId = body?.zone_id ?? null;
+    } catch {
+      /* тело не обязательно */
+    }
+    const sessionId = audio.trigger(cameraId, zoneId);
+    if (!sessionId) throw new ApiError(422, "Аудио выключено или микрофон недоступен");
+    return c.json({ ok: true, session_id: sessionId });
+  });
+
+  v1.post("/audio/sessions/:id/transcribe", (c) => {
+    const session = db.getAudioSession(c.req.param("id"));
+    if (!session) throw new ApiError(404, "Аудиосессия не найдена");
+    if (!session.wav_key) throw new ApiError(422, "WAV ещё не готов");
+    return c.json(jobs.enqueue("transcribe_audio", { session_id: session.id }));
+  });
+
+  v1.get("/transcripts", (c) => {
+    const sessionId = c.req.query("session_id");
+    if (!sessionId) return c.json({ items: db.listDialogueAnalyses(undefined, 100) });
+    const transcript = db.getTranscriptForSession(sessionId);
+    if (!transcript) return c.json({ transcript: null, segments: [], dialogue: null });
+    const segments = db.listTranscriptSegments(String(transcript.id));
+    const dialogue = db.listDialogueAnalyses(sessionId, 1)[0] ?? null;
+    return c.json({ transcript, segments, dialogue });
+  });
+
+  v1.get("/dialogues", (c) => {
+    const sessionId = c.req.query("session_id");
+    return c.json({ items: db.listDialogueAnalyses(sessionId || undefined, 100) });
+  });
+
+  v1.get("/activities", (c) => {
+    const cameraId = c.req.query("camera_id");
+    const type = c.req.query("type");
+    const limit = Math.max(1, Math.min(1000, Number(c.req.query("limit")) || 200));
+    return c.json({
+      items: db.listActivities({
+        cameraId: cameraId ? Number(cameraId) : undefined,
+        type: type || undefined,
+        limit,
+      }),
+    });
+  });
+
+  v1.get("/assets", (c) => {
+    const site = c.req.query("site_id") ?? config.siteId;
+    const items = db.listObjectCatalog(site);
+    return c.json({ items, total: items.length });
+  });
+
+  v1.post("/assets", jsonBody(AssetCreateSchema), (c) => {
+    const body = c.req.valid("json");
+    return c.json(
+      db.insertObjectCatalog({
+        ...body,
+        site_id: config.siteId,
+      }),
+      201,
+    );
+  });
+
+  v1.get("/assets/events", (c) => {
+    const cameraId = c.req.query("camera_id");
+    const catalogId = c.req.query("catalog_id");
+    const limit = Math.max(1, Math.min(1000, Number(c.req.query("limit")) || 200));
+    return c.json({ items: db.listObjectEvents({ cameraId: cameraId ? Number(cameraId) : undefined, catalogId, limit }) });
+  });
+
+  v1.post("/assets/events", jsonBody(AssetEventCreateSchema), (c) => {
+    const body = c.req.valid("json");
+    if (body.catalog_id && !db.getObjectCatalog(body.catalog_id)) {
+      throw new ApiError(404, "Объект каталога не найден");
+    }
+    return c.json(db.insertObjectEvent({ ...body, site_id: config.siteId }), 201);
+  });
+
+  v1.get("/assets/:id/history", (c) => {
+    const asset = db.getObjectCatalog(c.req.param("id"));
+    if (!asset) throw new ApiError(404, "Объект каталога не найден");
+    const items = db.listObjectEvents({ catalogId: String(asset.id), limit: 500 });
+    return c.json({ asset, items });
+  });
+
+  v1.get("/videos/:id/object-annotations", (c) => {
+    if (!db.getVideo(c.req.param("id"))) throw new ApiError(404, "Видео не найдено");
+    const items = db.listObjectAnnotations(c.req.param("id"));
+    return c.json({ items, total: items.length });
+  });
+
+  v1.post("/videos/:id/object-annotations", jsonBody(ObjectAnnotationCreateSchema), (c) => {
+    if (!db.getVideo(c.req.param("id"))) throw new ApiError(404, "Видео не найдено");
+    return c.json(
+      db.insertObjectAnnotation({ ...c.req.valid("json"), video_id: c.req.param("id") }),
+      201,
+    );
+  });
+
   v1.get("/sources/:id/story", (c) => {
     const id = Number(c.req.param("id"));
     if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
@@ -615,8 +910,14 @@ export function createV1(ctx: ApiContext): Hono {
   v1.get("/pose-models", (c) => {
     const dir = resolve(REPO_ROOT, "models");
     const items = readdirSync(dir)
-      .filter((file) => file.endsWith(".task"))
-      .map((file) => ({ id: file.replace(/\.task$/, ""), file, path: `models/${file}`, bytes: statSync(resolve(dir, file)).size }));
+      .filter((file) => file.endsWith(".task") || file.endsWith(".tflite"))
+      .map((file) => ({
+        id: file.replace(/\.(task|tflite)$/, ""),
+        file,
+        kind: file.endsWith(".tflite") ? "object" : "pose",
+        path: `models/${file}`,
+        bytes: statSync(resolve(dir, file)).size,
+      }));
     return c.json({ items, total: items.length });
   });
 
@@ -694,6 +995,16 @@ export function createV1(ctx: ApiContext): Hono {
       target,
       fps,
     );
+    const sha256 = createHash("sha256").update(readFileSync(target)).digest("hex");
+    const manifest = {
+      capture_id: captureId,
+      camera_id: id,
+      fps,
+      sha256,
+      frames: frames.length,
+      t0_ms: frames[0].wall_ms,
+      t1_ms: frames[frames.length - 1].wall_ms,
+    };
     blob.putBytes(
       metaKey,
       Buffer.from(
@@ -717,6 +1028,8 @@ export function createV1(ctx: ApiContext): Hono {
         mp4_key: key,
         meta_key: metaKey,
         bytes: statSync(target).size,
+        sha256,
+        manifest_json: JSON.stringify(manifest),
         status: "ready",
       }),
       201,
@@ -921,7 +1234,11 @@ export function createV1(ctx: ApiContext): Hono {
   });
 
   v1.delete("/annotations/:id", (c) => {
-    if (!db.deleteAnnotation(c.req.param("id"))) {
+    const id = c.req.param("id");
+    if (db.countDatasetItemsForAnnotation(id) > 0) {
+      throw new ApiError(409, "Аннотация входит в датасет: сначала исключите её или создайте снимок");
+    }
+    if (!db.deleteAnnotation(id)) {
       throw new ApiError(404, "Аннотация не найдена");
     }
     return c.json({ ok: true });
@@ -1161,6 +1478,13 @@ export function createV1(ctx: ApiContext): Hono {
     const target = blob.path(key);
     mkdirSync(dirname(target), { recursive: true });
     await extractClip(blob.path(String(video.path_key)), target, range);
+    const sha256 = createHash("sha256").update(readFileSync(target)).digest("hex");
+    const manifest = {
+      requested_start_ms: range.startMs,
+      requested_end_ms: range.endMs,
+      sha256,
+      method: "ffmpeg -ss before -i -c copy; start may align to a keyframe",
+    };
     return c.json(
       db.insertClip({
         id,
@@ -1169,6 +1493,8 @@ export function createV1(ctx: ApiContext): Hono {
         path_key: key,
         start_ms: range.startMs,
         end_ms: range.endMs,
+        sha256,
+        manifest_json: JSON.stringify(manifest),
       }),
       201,
     );
@@ -1222,6 +1548,7 @@ export function createV1(ctx: ApiContext): Hono {
       camera_id: body.camera_id,
       name: body.name,
       purpose: body.purpose ?? null,
+      audio_trigger: body.audio_trigger ?? false,
       polygon_json: JSON.stringify(body.polygon),
     });
     live.applyZones();
@@ -1487,6 +1814,11 @@ export function createV1(ctx: ApiContext): Hono {
     if (body.min_presence !== undefined) next.minPresence = body.min_presence;
     if (body.min_tracking !== undefined) next.minTracking = body.min_tracking;
     if (body.num_hands !== undefined) next.numHands = body.num_hands;
+    if (body.hands_enabled !== undefined) next.handsEnabled = body.hands_enabled;
+    if (body.hand_overlay !== undefined) next.handOverlay = body.hand_overlay;
+    if (body.objects_enabled !== undefined) next.objectsEnabled = body.objects_enabled;
+    if (body.object_min_score !== undefined) next.objectMinScore = body.object_min_score;
+    if (body.object_every_n !== undefined) next.objectEveryN = body.object_every_n;
     if (body.hand_min_detection !== undefined) next.handMinDetection = body.hand_min_detection;
     if (body.hand_min_presence !== undefined) next.handMinPresence = body.hand_min_presence;
     if (body.hand_min_tracking !== undefined) next.handMinTracking = body.hand_min_tracking;
@@ -1509,7 +1841,7 @@ export function createV1(ctx: ApiContext): Hono {
 
     config.settings = next;
     live.applySettings();
-    const modelKeys = ["num_poses", "min_detection", "min_presence", "min_tracking", "num_hands", "hand_min_detection", "hand_min_presence", "hand_min_tracking", "delegate"];
+    const modelKeys = ["num_poses", "min_detection", "min_presence", "min_tracking", "num_hands", "hands_enabled", "objects_enabled", "object_min_score", "object_every_n", "hand_min_detection", "hand_min_presence", "hand_min_tracking", "delegate"];
     if (Object.keys(body).some((key) => modelKeys.includes(key))) {
       for (const source of listSources(db)) {
         if (live.getStatusFor(source.id).running) live.restart(source.id);

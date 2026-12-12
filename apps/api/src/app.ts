@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono } from "hono";
+import { Hono, type Context, type Next } from "hono";
 
 import type { ApiContext } from "./routes.js";
 import { ApiError, createV1 } from "./routes.js";
@@ -35,8 +35,12 @@ code{background:#fff;padding:2px 6px;border-radius:4px}h1{color:#002FA7}li{margi
 <p>Реализация: TypeScript + Hono. Python — только инструменты MediaPipe/sklearn.</p>
 </body></html>`;
 
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const LOGIN_LIMIT = 5;
+const loginAttempts = new Map<string, { count: number; blockedUntil: number; lastAt: number }>();
+
 export function createApp(ctx: ApiContext): Hono {
-  const { config, live } = ctx;
+  const { config, db, live } = ctx;
   const app = new Hono();
 
   app.onError((err, c) => {
@@ -55,6 +59,22 @@ export function createApp(ctx: ApiContext): Hono {
   });
 
   app.post("/api/v1/auth/login", async (c) => {
+    const client = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    const now = Date.now();
+    if (loginAttempts.size > 500) {
+      for (const [key, value] of loginAttempts) {
+        if (now - value.lastAt > LOGIN_WINDOW_MS) loginAttempts.delete(key);
+      }
+    }
+    const attempt = loginAttempts.get(client);
+    if (attempt && attempt.blockedUntil !== 0 && attempt.blockedUntil < now) {
+      loginAttempts.delete(client);
+    }
+    const current = loginAttempts.get(client);
+    if (current && current.blockedUntil > now) {
+      db.insertAudit({ action: "login_blocked", actor: "anonymous", entity: "auth", ip: client });
+      return c.json({ error: { code: "auth", message: "Слишком много попыток. Подождите." } }, 429);
+    }
     let pin = "";
     try {
       const body = (await c.req.json()) as { pin?: string };
@@ -63,12 +83,26 @@ export function createApp(ctx: ApiContext): Hono {
       /* пустой body */
     }
     const role = roleForPin(pin);
-    if (!role) return c.json({ error: { code: "auth", message: "Неверный PIN" } }, 401);
-    c.header("Set-Cookie", authCookie(issueToken(role)));
+    if (!role) {
+      const count = (current?.count ?? 0) + 1;
+      loginAttempts.set(client, {
+        count,
+        blockedUntil: count >= LOGIN_LIMIT ? now + LOGIN_WINDOW_MS : 0,
+        lastAt: now,
+      });
+      db.insertAudit({ action: "login_failed", actor: "anonymous", entity: "auth", ip: client });
+      return c.json({ error: { code: "auth", message: "Неверный PIN" } }, 401);
+    }
+    loginAttempts.delete(client);
+    db.insertAudit({ action: "login", actor: role, entity: "auth", ip: client });
+    c.header(
+      "Set-Cookie",
+      authCookie(issueToken(role), c.req.header("x-forwarded-proto") === "https"),
+    );
     return c.json({ ok: true, role });
   });
 
-  app.use("/api/v1/*", async (c, next) => {
+  const requireAuth = async (c: Context, next: Next) => {
     if (!authEnabled() || isPublicPath(c.req.path)) return next();
     const role = verifyToken(readCookie(c.req.header("cookie")));
     if (!role) {
@@ -81,7 +115,11 @@ export function createApp(ctx: ApiContext): Hono {
       return c.json({ error: { code: "forbidden", message: "Роль не может изменять эти данные" } }, 403);
     }
     return next();
-  });
+  };
+
+  // PIN закрывает весь API и legacy MJPEG; публичны только health, login и docs.
+  app.use("/api/*", requireAuth);
+  app.use("/stream", requireAuth);
 
   app.route("/api/v1", createV1(ctx));
   app.get("/api/docs", (c) => c.html(DOCS_HTML));

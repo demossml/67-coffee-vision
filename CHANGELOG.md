@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased — hardening по результатам аудита
+
+### Исправлено
+- PIN-защита распространена на весь `/api/*` и legacy `/stream`; публичны только `health`, `login` и `/api/docs`. PIN сравнивается constant-time.
+- Hand Landmarker реально включается: `HANDS_ENABLED`/`HAND_OVERLAY`, единые имена `HAND_MIN_*_CONFIDENCE`, отрисовка кистей и переключатели в Settings.
+- Диапазоны `PATCH /settings` берутся из `SETTING_RANGES`; `limits` содержит только принимаемые ключи, без несуществующих `face_*`/`tracker_*`.
+- `EventGate` обновляет cooldown/merge из runtime-настроек без рестарта.
+- Удаление аннотации, входящей в датасет, возвращает 409 вместо молчаливого изменения датасета.
+- `.env` загружается при старте; `PRAGMA foreign_keys=ON` выставляется явно для существующих БД.
+- Persisted-настройки `hands_enabled`, `hand_overlay`, `pose_overlay`, `show_points` снова применяются после рестарта.
+
+### Добавлено
+- Объектный конвейер: `tools/python/objects.py` (MediaPipe EfficientDet `.tflite`), `objects` в заголовке кадра; `ObjectTracker`/`InteractionEngine` получают данные.
+- Каталог имущества, `object_events`, bbox-разметка (`016_objects.sql`), страница «Имущество», API `/assets*`, `/videos/:id/object-annotations`.
+- ActivityEngine: телефон/готовка/обслуживание/простой/отсутствие по позе, кистям, объектам и зонам; `017_activity.sql`, `/activities`, страница «Действия».
+- Аудио: `audio_worker.py` (sounddevice, ring, VAD, WAV), `AudioBridge`, сессии, ASR-job `transcribe.py` (faster-whisper), `dialogue.ts`, API `/audio*`, `/transcripts`, `/dialogues`, страница «Диалоги».
+- NLE: `projects`/`timeline_tracks`/`timeline_items`/`renders` (`019_timeline.sql`), `timeline.ts` (ffmpeg concat + опциональное аудио + SHA-256), API `/projects*`, `/renders*`, страница «Таймлайн».
+- Манифест клипа: SHA-256 и `manifest_json` (`020_clip_manifest.sql`).
+- Auth: rate limit логина (429 после 5 попыток), ленивый `AUTH_SECRET` (подхватывает `.env`), PWA manifest/icon, `docs/REMOTE.md`.
+- Настройки объектов в Settings; зоны `prep/counter/service` для триггеров.
+- Кэш зон в `LiveBridge` (нет SQL на каждый кадр); `zone_id` в interaction-событиях.
+- `ActivityEngine.flush` + закрытие stale activity/audio при старте; `AudioBridge` помечает сессию `interrupted` при exit.
+- `detector_label` в каталоге и авто-сопоставление `object_events.catalog_id`; `fid` для кадра-доказательства.
+- Retention аудио/транскриптов/рендеров; SHA-256 и манифест captures.
+- Offline-аудио `AUDIO_INPUT=file.wav`; `check.sh` проверяет EfficientDet/sounddevice/faster-whisper.
+- Rate-limit очищается, cookie `Secure` за HTTPS, audit log логина; `/pose-models` видит `.tflite`.
+- Timeline: `out_ms=null` берётся из длительности источника, удаление сегментов; таймлайн UI.
+
+### Проверено
+- `npm run build` — 3/3 пакета.
+- `npm test` — 113/113; `pytest tools/python/tests` — 19/19.
+- Миграции 016–023 применяются на копии существующей `data/studio.db`; FK=1.
+- `renderTimeline` собран вручную: 2 с MP4, SHA-256, манифест.
+- Replay на `data/live/captures`: EfficientDet нашёл `person/chair`, Hands загрузились, `proc_fps` 5–6; offline WAV прошёл VAD/сессию.
+- Не проверено вживую: микрофон, ASR-веса, реальная сцена.
+
 ## 0.6.x — Cactus Mirage: локальный VLM для кадра Live
 
 ### Добавлено

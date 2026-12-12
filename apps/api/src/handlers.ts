@@ -7,6 +7,8 @@ import type { BlobStore } from "./blob.js";
 import type { Config } from "./config.js";
 import { newId, nowIso, type Db, type Row } from "./db.js";
 import type { JobHandler, Progress } from "./jobs.js";
+import { analyzeDialogue, type DialogueSegment } from "./dialogue.js";
+import { renderTimeline, type TimelineSegment } from "./timeline.js";
 import { pythonBin, REPO_ROOT, toolPath } from "./python.js";
 
 function runPythonJson(
@@ -221,7 +223,121 @@ export function makeHandlers(
     };
   };
 
-  return { analyze_video: analyze, train_baseline: train };
+  const transcribe: JobHandler = async (payload) => {
+    const sessionId = String(payload.session_id ?? "");
+    const session = db.getAudioSession(sessionId);
+    if (!session) throw new Error("Аудиосессия не найдена");
+    if (!session.wav_key) throw new Error("У сессии нет WAV");
+    const result = await runPythonJson("transcribe.py", [
+      "--input",
+      blob.path(String(session.wav_key)),
+      "--model",
+      process.env.WHISPER_MODEL ?? "small",
+      "--language",
+      "ru",
+    ]);
+    const data = (result.result ?? {}) as {
+      ok?: boolean;
+      error?: string;
+      text?: string;
+      language?: string;
+      model?: string;
+      segments?: DialogueSegment[];
+    };
+    if (!data.ok || !data.text) throw new Error(data.error || "ASR не вернул текст");
+    const transcript = db.insertTranscript({
+      session_id: sessionId,
+      model: data.model ?? null,
+      language: data.language ?? "ru",
+      text: data.text,
+      segments: data.segments ?? [],
+    });
+    const analysis = analyzeDialogue(data.segments ?? []);
+    const dialogue = db.insertDialogueAnalysis({
+      session_id: sessionId,
+      summary: analysis.summary,
+      metrics: analysis.metrics,
+      evidence: analysis.evidence,
+    });
+    return { transcript, dialogue, segments: data.segments?.length ?? 0 };
+  };
+
+  const render: JobHandler = async (payload) => {
+    const renderId = String(payload.render_id ?? "");
+    const row = db.getRender(renderId);
+    if (!row) throw new Error("Рендер не найден");
+    const project = db.getProject(String(row.project_id));
+    if (!project) throw new Error("Проект не найден");
+    try {
+      const items = db.listTimelineItems(String(project.id));
+      const segments: TimelineSegment[] = [];
+      for (const item of items) {
+        const track = db.one<Row>("SELECT * FROM timeline_tracks WHERE id=?", item.track_id);
+        if (!track || String(track.kind) !== "video") continue;
+        const kind = String(item.source_kind);
+        let pathKey: string | null = null;
+        let sourceDuration: number | null = null;
+        if (kind === "video") {
+          const video = db.getVideo(String(item.source_id));
+          pathKey = (video?.path_key as string | null) ?? null;
+          sourceDuration = video?.duration_ms == null ? null : Number(video.duration_ms);
+        }
+        if (kind === "clip") {
+          const clip = db.getClip(String(item.source_id));
+          pathKey = (clip?.path_key as string | null) ?? null;
+          sourceDuration = clip ? Number(clip.end_ms) - Number(clip.start_ms) : null;
+        }
+        if (kind === "capture") {
+          const capture = db.getCapture(String(item.source_id));
+          pathKey = (capture?.mp4_key as string | null) ?? null;
+          sourceDuration = capture && capture.t1_ms != null
+            ? Number(capture.t1_ms) - Number(capture.t0_ms)
+            : null;
+        }
+        if (!pathKey) throw new Error(`Источник ${kind}:${item.source_id} не найден`);
+        const inMs = Number(item.in_ms ?? 0);
+        const outMs = item.out_ms == null ? sourceDuration : Number(item.out_ms);
+        if (outMs != null && outMs <= inMs) {
+          throw new Error(`Некорректный диапазон ${kind}:${item.source_id}: ${inMs}..${outMs}`);
+        }
+        segments.push({
+          path: blob.path(pathKey),
+          in_ms: inMs,
+          out_ms: outMs,
+          source_kind: kind,
+          source_id: String(item.source_id),
+        });
+      }
+      const settings = JSON.parse(String(project.settings_json ?? "{}")) as { audio_session_id?: string };
+      const audioSession = settings.audio_session_id
+        ? db.getAudioSession(settings.audio_session_id)
+        : null;
+      const outputKey = `renders/${renderId}.mp4`;
+      const result = await renderTimeline(
+        segments,
+        blob.path(outputKey),
+        audioSession?.wav_key ? blob.path(String(audioSession.wav_key)) : null,
+      );
+      db.updateRender(renderId, {
+        status: "done",
+        path_key: outputKey,
+        sha256: result.sha256,
+        duration_ms: result.duration_ms,
+        manifest_json: JSON.stringify(result.manifest),
+        finished_at: nowIso(),
+      });
+      return { ...result, path_key: outputKey };
+    } catch (err) {
+      db.updateRender(renderId, {
+        status: "error",
+        error: err instanceof Error ? err.message : String(err),
+        finished_at: nowIso(),
+      });
+      throw err;
+    }
+  };
+
+  return { analyze_video: analyze, train_baseline: train, transcribe_audio: transcribe, render_timeline: render };
 }
 
 export const repoRoot = REPO_ROOT;

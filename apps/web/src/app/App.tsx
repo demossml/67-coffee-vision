@@ -10,7 +10,8 @@ import {
   BarChart3,
   LineChart,
   Sparkles,
-  Activity,
+  Activity as ActivityIcon,
+  Package,
   Settings as SettingsIcon,
   Menu,
   X,
@@ -37,11 +38,19 @@ import Cameras from "@/pages/Cameras";
 import Zones from "@/pages/Zones";
 import Alerts from "@/pages/Alerts";
 import ActiveLearning from "@/pages/ActiveLearning";
+import AssetsPage from "@/pages/Assets";
+import ActivityPage from "@/pages/Activity";
+import DialoguesPage from "@/pages/Dialogues";
+import TimelinePage from "@/pages/Timeline";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
   { to: "/live", label: "Live", icon: Video },
-  { to: "/events", label: "События", icon: Activity },
+  { to: "/events", label: "События", icon: ActivityIcon },
+  { to: "/assets", label: "Имущество", icon: Package },
+  { to: "/activity", label: "Действия", icon: ActivityIcon },
+  { to: "/dialogues", label: "Диалоги", icon: Sparkles },
+  { to: "/timeline", label: "Таймлайн", icon: Video },
   { to: "/library", label: "Библиотека", icon: Library },
   { to: "/annotation", label: "Разметка", icon: PenTool },
   { to: "/datasets", label: "Датасеты", icon: Database },
@@ -52,7 +61,7 @@ const NAV = [
   { to: "/assistant", label: "AI-помощник", icon: Sparkles },
   { to: "/cameras", label: "Камеры", icon: Video },
   { to: "/zones", label: "Зоны", icon: PenTool },
-  { to: "/alerts", label: "Уведомления", icon: Activity },
+  { to: "/alerts", label: "Уведомления", icon: ActivityIcon },
   { to: "/review", label: "Активное обучение", icon: PenTool },
   { to: "/settings", label: "Настройки", icon: SettingsIcon },
 ];
@@ -180,6 +189,10 @@ export default function App() {
           <Route path="/analytics" element={<Analytics />} />
           <Route path="/assistant" element={<Assistant />} />
           <Route path="/events" element={<Events />} />
+          <Route path="/assets" element={<AssetsPage />} />
+          <Route path="/activity" element={<ActivityPage />} />
+          <Route path="/dialogues" element={<DialoguesPage />} />
+          <Route path="/timeline" element={<TimelinePage />} />
           <Route path="/cameras" element={<Cameras />} />
           <Route path="/zones" element={<Zones />} />
           <Route path="/alerts" element={<Alerts />} />

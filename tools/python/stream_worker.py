@@ -18,6 +18,7 @@ import time
 import cv2
 
 from pose import PoseDetector, HandDetector, FaceDetector, draw_pose, draw_hand, draw_face, pose_bbox
+from objects import ObjectDetector
 from protocol import zones_present
 from protocol import Commands, encode_frame_v2, env_num, read_stdin
 from tracker import IouTracker
@@ -47,6 +48,19 @@ def main() -> None:
     proc_frame = 0
     objects_every = max(1, env_num("OBJECT_EVERY_N", 5, int))
     last_objects = []
+    objects_detector = None
+    object_path = os.environ.get("OBJECT_MODEL_PATH", "models/efficientdet_lite0.tflite")
+    if os.environ.get("OBJECTS_ENABLED", "0") == "1" and os.path.exists(object_path):
+        try:
+            objects_detector = ObjectDetector(
+                model_path=object_path,
+                max_results=env_num("OBJECT_MAX_RESULTS", 10, int),
+                min_score=env_num("OBJECT_MIN_SCORE", 0.3),
+                delegate=os.environ.get("MP_DELEGATE", "CPU"),
+            )
+            log_meta(objects="loaded", objects_model=object_path)
+        except Exception as exc:  # noqa: BLE001
+            log_meta(objects_error=str(exc))
     hands_detector = None
     hand_path = os.environ.get("HAND_MODEL_PATH", "models/hand_landmarker.task")
     if os.environ.get("HANDS_ENABLED", "0") == "1" and os.path.exists(hand_path):
@@ -105,9 +119,9 @@ def main() -> None:
                     detector = PoseDetector(
                         model_path=wanted_model,
                         num_poses=num_poses,
-                        min_detection=env_num("MIN_POSE_DETECTION_CONFIDENCE", 0.5),
-                        min_presence=env_num("MIN_POSE_PRESENCE_CONFIDENCE", 0.5),
-                        min_tracking=env_num("MIN_TRACKING_CONFIDENCE", 0.5),
+                        min_detection=env_num("MIN_DETECTION", 0.5),
+                        min_presence=env_num("MIN_PRESENCE", 0.5),
+                        min_tracking=env_num("MIN_TRACKING", 0.5),
                     )
                     current_model = wanted_model
                     log_meta(status="connected", model_switched=wanted_model, camera_id=current_camera)
@@ -183,11 +197,20 @@ def main() -> None:
                 clean = small.copy()
                 people = len(result.pose_landmarks) if result.pose_landmarks else 0
                 zone_ids = zones_present(result.pose_landmarks, snapshot.get("zones") or [])
+                objects_payload = last_objects
+                if objects_detector is not None and proc_frame % objects_every == 0:
+                    try:
+                        objects_payload = objects_detector.detect(rgb, int(now * 1000))
+                        last_objects = objects_payload
+                    except Exception as exc:  # noqa: BLE001
+                        log_meta(objects_error=str(exc))
                 hands_payload = []
                 if hands_detector is not None:
                     try:
                         hand_result = hands_detector.detect(rgb, int(now * 1000))
                         for hand in hand_result.hand_landmarks or []:
+                            if snapshot.get("hand_overlay", True):
+                                draw_hand(out, hand, width, height)
                             kp = []
                             for lm in hand:
                                 kp.extend([int(lm.x * 1000), int(lm.y * 1000), int(lm.z * 1000)])
@@ -204,6 +227,21 @@ def main() -> None:
                     for landmarks in result.pose_landmarks:
                         draw_pose(out, landmarks, width, height,
                                   show_points=bool(snapshot["show_points"]))
+                for obj in objects_payload:
+                    x, y, w, h = obj.get("bbox") or [0, 0, 0, 0]
+                    x1, y1 = int(x * width), int(y * height)
+                    x2, y2 = int((x + w) * width), int((y + h) * height)
+                    cv2.rectangle(out, (x1, y1), (x2, y2), (0, 200, 255), 1)
+                    cv2.putText(
+                        out,
+                        f"{obj.get('label')} {float(obj.get('score') or 0):.2f}",
+                        (x1, max(12, y1 - 4)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.4,
+                        (0, 200, 255),
+                        1,
+                        cv2.LINE_AA,
+                    )
                 for track in tracks:
                     x1, y1, _, _ = track.bbox
                     cv2.putText(
@@ -247,12 +285,19 @@ def main() -> None:
                             "h": review_h,
                             "poses": poses,
                             "hands": hands_payload,
+                            "objects": objects_payload,
+                            "detectors": {
+                                "pose_count": people,
+                                "hand_count": len(hands_payload),
+                                "object_count": len(objects_payload),
+                            },
                             "tracks": [track.as_dict() for track in tracks],
                             "zones": zone_ids,
                         },
                         burned_buf.tobytes() if ok_burned and snapshot["pose_overlay"] else None,
                     )
 
+                proc_frame += 1
                 proc_n += 1
                 if now - proc_t >= 1.0:
                     proc_fps = proc_n / (now - proc_t)
@@ -281,6 +326,8 @@ def main() -> None:
         detector.close()
         if hands_detector is not None:
             hands_detector.close()
+        if objects_detector is not None:
+            objects_detector.close()
         log_meta(status="stopped", camera_id=current_camera, people=0,
                  src_fps=0.0, proc_fps=0.0, inference_ms=0.0)
 

@@ -23,6 +23,11 @@ type Form = {
   min_presence: number;
   min_tracking: number;
   num_hands: number;
+  hands_enabled: boolean;
+  hand_overlay: boolean;
+  objects_enabled: boolean;
+  object_min_score: number;
+  object_every_n: number;
   hand_min_detection: number;
   hand_min_presence: number;
   hand_min_tracking: number;
@@ -45,6 +50,11 @@ function fromSettings(s: RuntimeSettings): Form {
     min_presence: s.min_presence ?? 0.5,
     min_tracking: s.min_tracking ?? 0.5,
     num_hands: s.num_hands ?? 2,
+    hands_enabled: s.hands_enabled ?? true,
+    hand_overlay: s.hand_overlay ?? true,
+    objects_enabled: s.objects_enabled ?? false,
+    object_min_score: s.object_min_score ?? 0.3,
+    object_every_n: s.object_every_n ?? 5,
     hand_min_detection: s.hand_min_detection ?? 0.5,
     hand_min_presence: s.hand_min_presence ?? 0.5,
     hand_min_tracking: s.hand_min_tracking ?? 0.5,
@@ -135,6 +145,11 @@ export default function SettingsPage() {
         min_presence: form.min_presence,
         min_tracking: form.min_tracking,
         num_hands: form.num_hands,
+        hands_enabled: form.hands_enabled,
+        hand_overlay: form.hand_overlay,
+        objects_enabled: form.objects_enabled,
+        object_min_score: form.object_min_score,
+        object_every_n: form.object_every_n,
         hand_min_detection: form.hand_min_detection,
         hand_min_presence: form.hand_min_presence,
         hand_min_tracking: form.hand_min_tracking,
@@ -290,6 +305,60 @@ export default function SettingsPage() {
                     onCheckedChange={(show_points) => setForm({ ...form, show_points })}
                   />
                 </div>
+                <Separator />
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <Label>Hand Landmarker</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Детекция кистей (требует hand_landmarker.task)
+                    </p>
+                  </div>
+                  <Switch
+                    checked={form.hands_enabled}
+                    onCheckedChange={(hands_enabled) => setForm({ ...form, hands_enabled })}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <Label>Кисти (overlay)</Label>
+                    <p className="text-xs text-muted-foreground">Рисовать кисти на кадре</p>
+                  </div>
+                  <Switch
+                    disabled={!form.hands_enabled}
+                    checked={form.hand_overlay}
+                    onCheckedChange={(hand_overlay) => setForm({ ...form, hand_overlay })}
+                  />
+                </div>
+                <Separator />
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <Label>Объекты (EfficientDet)</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Детекция предметов; требует models/efficientdet_lite0.tflite
+                    </p>
+                  </div>
+                  <Switch
+                    checked={form.objects_enabled}
+                    onCheckedChange={(objects_enabled) => setForm({ ...form, objects_enabled })}
+                  />
+                </div>
+                <SliderRow
+                  label="Порог объекта"
+                  value={form.object_min_score}
+                  min={0.05}
+                  max={0.95}
+                  step={0.05}
+                  onChange={(object_min_score) => setForm({ ...form, object_min_score })}
+                />
+                <SliderRow
+                  label="Каждый N-й кадр"
+                  hint="Реже — меньше CPU, но грубее трекинг"
+                  value={form.object_every_n}
+                  min={1}
+                  max={30}
+                  step={1}
+                  onChange={(object_every_n) => setForm({ ...form, object_every_n })}
+                />
               </>
             ) : (
               <p className="text-sm text-muted-foreground">Загрузка настроек…</p>

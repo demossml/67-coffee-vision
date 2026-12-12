@@ -32,6 +32,11 @@ export interface RuntimeSettings {
   minPresence: number;
   minTracking: number;
   numHands: number;
+  handsEnabled: boolean;
+  handOverlay: boolean;
+  objectsEnabled: boolean;
+  objectMinScore: number;
+  objectEveryN: number;
   handMinDetection: number;
   handMinPresence: number;
   handMinTracking: number;
@@ -80,6 +85,11 @@ export class Config {
     minPresence: envFloat("MIN_POSE_PRESENCE_CONFIDENCE", 0.5),
     minTracking: envFloat("MIN_TRACKING_CONFIDENCE", 0.5),
     numHands: envInt("NUM_HANDS", 2),
+    handsEnabled: envBool("HANDS_ENABLED", DEFAULTS.hands_enabled),
+    handOverlay: envBool("HAND_OVERLAY", DEFAULTS.hand_overlay),
+    objectsEnabled: envBool("OBJECTS_ENABLED", DEFAULTS.object_enabled),
+    objectMinScore: envFloat("OBJECT_MIN_SCORE", DEFAULTS.object_min_score),
+    objectEveryN: envInt("OBJECT_EVERY_N", DEFAULTS.object_every_n),
     handMinDetection: envFloat("HAND_MIN_DETECTION_CONFIDENCE", 0.5),
     handMinPresence: envFloat("HAND_MIN_PRESENCE_CONFIDENCE", 0.5),
     handMinTracking: envFloat("HAND_MIN_TRACKING_CONFIDENCE", 0.5),
@@ -97,13 +107,18 @@ export class Config {
   };
 
   applyPersisted(values: Record<string, string>): void {
-    const set = (key: keyof RuntimeSettings, cast: (v: string) => number | boolean) => {
-      const raw = values[key as string];
+    const set = (
+      key: keyof RuntimeSettings,
+      storageKey: string,
+      cast: (v: string) => number | boolean,
+    ) => {
+      const raw = values[storageKey];
       if (raw === undefined) return;
       const parsed = cast(raw);
       if (typeof parsed === "number" && !Number.isFinite(parsed)) return;
       (this.settings[key] as number | boolean) = parsed;
     };
+    const parseBool = (v: string) => ["1", "true", "yes", "on"].includes(v.toLowerCase());
     const clamp = (key: keyof typeof SETTING_RANGES, value: number) => {
       const { min, max } = SETTING_RANGES[key];
       return Math.min(max, Math.max(min, value));
@@ -144,11 +159,20 @@ export class Config {
     if (values.min_presence !== undefined) this.settings.minPresence = Number(values.min_presence);
     if (values.min_tracking !== undefined) this.settings.minTracking = Number(values.min_tracking);
     if (values.num_hands !== undefined) this.settings.numHands = Math.round(Number(values.num_hands));
+    set("handsEnabled", "hands_enabled", parseBool);
+    set("handOverlay", "hand_overlay", parseBool);
+    set("objectsEnabled", "objects_enabled", parseBool);
+    if (values.object_min_score !== undefined) {
+      this.settings.objectMinScore = clamp("object_min_score", Number(values.object_min_score));
+    }
+    if (values.object_every_n !== undefined) {
+      this.settings.objectEveryN = Math.round(clamp("object_every_n", Number(values.object_every_n)));
+    }
     if (values.hand_min_detection !== undefined) this.settings.handMinDetection = Number(values.hand_min_detection);
     if (values.hand_min_presence !== undefined) this.settings.handMinPresence = Number(values.hand_min_presence);
     if (values.hand_min_tracking !== undefined) this.settings.handMinTracking = Number(values.hand_min_tracking);
     if (values.delegate === "GPU" || values.delegate === "CPU") this.settings.delegate = values.delegate;
-    set("poseOverlay", (v) => ["1", "true", "yes", "on"].includes(v.toLowerCase()));
-    set("showPoints", (v) => ["1", "true", "yes", "on"].includes(v.toLowerCase()));
+    set("poseOverlay", "pose_overlay", parseBool);
+    set("showPoints", "show_points", parseBool);
   }
 }

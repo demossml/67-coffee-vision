@@ -53,6 +53,10 @@ export const SETTING_RANGES = {
   face_min_presence: { min: 0.1, max: 0.95 },
   face_min_tracking: { min: 0.1, max: 0.95 },
 
+  // Object detector
+  object_min_score: { min: 0.05, max: 0.95 },
+  object_every_n: { min: 1, max: 30 },
+
   // Tracker
   tracker_iou_threshold: { min: 0.1, max: 0.9 },
   tracker_max_age: { min: 5, max: 120 },
@@ -100,6 +104,8 @@ export const DEFAULTS = {
   hands_enabled: true,
   face_enabled: false,
   object_enabled: false,
+  object_min_score: 0.3,
+  object_every_n: 5,
 
   // Pose
   pose_num_poses: 2,

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { authEnabled, readCookie, roleForPin, verifyToken, issueToken } from "../auth.js";
+import { authEnabled, isPublicPath, readCookie, roleForPin, verifyToken, issueToken } from "../auth.js";
 
 afterEach(() => {
   delete process.env.OWNER_PIN;
@@ -29,5 +29,13 @@ describe("auth", () => {
   it("читает cookie", () => {
     expect(readCookie("a=1; cv_auth=abc; b=2")).toBe("abc");
     expect(readCookie(undefined)).toBeUndefined();
+  });
+
+  it("публичны только health, login и docs", () => {
+    expect(isPublicPath("/api/v1/health")).toBe(true);
+    expect(isPublicPath("/api/v1/auth/login")).toBe(true);
+    expect(isPublicPath("/api/docs")).toBe(true);
+    expect(isPublicPath("/api/v1/system")).toBe(false);
+    expect(isPublicPath("/stream")).toBe(false);
   });
 });

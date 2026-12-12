@@ -6,6 +6,9 @@ import { Badge, Button, Card, EmptyState, ErrorBox, PageHeader } from "@/compone
 const PURPOSES = [
   { value: "workplace", label: "Рабочее место" },
   { value: "work", label: "Рабочая зона" },
+  { value: "prep", label: "Приготовление" },
+  { value: "counter", label: "Точка обслуживания" },
+  { value: "service", label: "Сервис" },
   { value: "passage", label: "Проход" },
   { value: "entrance", label: "Вход" },
   { value: "other", label: "Другое" },
@@ -27,6 +30,7 @@ export default function Zones() {
   const [points, setPoints] = useState<number[][]>([]);
   const [name, setName] = useState("");
   const [purpose, setPurpose] = useState("workplace");
+  const [audioTrigger, setAudioTrigger] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [frame, setFrame] = useState(0);
 
@@ -35,7 +39,13 @@ export default function Zones() {
 
   const save = useMutation({
     mutationFn: () =>
-      api.saveZone({ camera_id: cameraId, name: name.trim(), purpose, polygon: points }),
+      api.saveZone({
+        camera_id: cameraId,
+        name: name.trim(),
+        purpose,
+        audio_trigger: audioTrigger,
+        polygon: points,
+      }),
     onSuccess: () => {
       setPoints([]);
       setName("");
@@ -89,6 +99,14 @@ export default function Zones() {
               </option>
             ))}
           </select>
+          <label className="flex items-center gap-1 text-xs">
+            <input
+              type="checkbox"
+              checked={audioTrigger}
+              onChange={(e) => setAudioTrigger(e.target.checked)}
+            />
+            запись звука
+          </label>
           <Button
             size="sm"
             disabled={points.length < 3 || !name.trim() || save.isPending}

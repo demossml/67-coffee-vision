@@ -10,6 +10,7 @@ import { Config } from "../config.js";
 import { Db } from "../db.js";
 import { JobRunner } from "../jobs.js";
 import { WorkerPool } from "../live.js";
+import { SettingsPatchSchema } from "../schemas.js";
 import { seedSources } from "../sources.js";
 
 function makeApp() {
@@ -75,6 +76,200 @@ describe("API smoke", () => {
     expect(invalid.status).toBe(400);
     const err = await invalid.json();
     expect(err.error.message).toContain("analysis_fps");
+  });
+
+  it("settings limits совпадают с PATCH-схемой", async () => {
+    const { app } = makeApp();
+    const settings = (await (await app.request("/api/v1/settings")).json()) as {
+      limits: Record<string, [number, number]>;
+    };
+    expect(settings.limits).not.toHaveProperty("face_num_faces");
+    for (const [key, [min, max]] of Object.entries(settings.limits)) {
+      expect(SettingsPatchSchema.safeParse({ [key]: min }).success, `${key} min`).toBe(true);
+      expect(SettingsPatchSchema.safeParse({ [key]: max }).success, `${key} max`).toBe(true);
+    }
+  });
+
+  it("hands можно выключить через PATCH", async () => {
+    const { app } = makeApp();
+    const res = await app.request("/api/v1/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hands_enabled: false, hand_overlay: false }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { hands_enabled: boolean; hand_overlay: boolean };
+    expect(body.hands_enabled).toBe(false);
+    expect(body.hand_overlay).toBe(false);
+  });
+
+  it("не удаляет аннотацию, входящую в датасет", async () => {
+    const { app, db } = makeApp();
+    const video = db.insertVideo({
+      id: "vid_ds",
+      filename: "clip.mp4",
+      path_key: "videos/clip.mp4",
+      imported_at: new Date().toISOString(),
+      status: "ready",
+    });
+    const cls = String(db.listClasses()[0].id);
+    const ann = db.insertAnnotation({
+      video_id: video.id,
+      class_id: cls,
+      start_ms: 0,
+      end_ms: 1000,
+    });
+    const ds = db.insertDataset({ name: "dataset" });
+    db.addDatasetItem(String(ds.id), String(ann.id), "train");
+
+    const blocked = await app.request(`/api/v1/annotations/${ann.id}`, { method: "DELETE" });
+    expect(blocked.status).toBe(409);
+
+    db.run("DELETE FROM dataset_items WHERE annotation_id=?", ann.id);
+    const allowed = await app.request(`/api/v1/annotations/${ann.id}`, { method: "DELETE" });
+    expect(allowed.status).toBe(200);
+  });
+
+  it("ведёт каталог имущества и события объектов", async () => {
+    const { app } = makeApp();
+    const created = await app.request("/api/v1/assets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Бутылка соуса", sku: "SAUCE-1", kind: "ingredient" }),
+    });
+    expect(created.status).toBe(201);
+    const asset = (await created.json()) as { id: string };
+
+    const event = await app.request("/api/v1/assets/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        camera_id: 1,
+        zone_id: "zone-1",
+        catalog_id: asset.id,
+        type: "picked",
+        ts_ms: 1000,
+        confidence: 0.8,
+      }),
+    });
+    expect(event.status).toBe(201);
+
+    const history = (await (await app.request(`/api/v1/assets/${asset.id}/history`)).json()) as {
+      items: unknown[];
+    };
+    expect(history.items).toHaveLength(1);
+  });
+
+  it("сохраняет bbox-разметку объекта", async () => {
+    const { app, db } = makeApp();
+    const video = db.insertVideo({
+      id: "vid_bbox",
+      filename: "clip.mp4",
+      path_key: "videos/clip.mp4",
+      imported_at: new Date().toISOString(),
+      status: "ready",
+    });
+    const cls = String(db.listClasses()[0].id);
+    const res = await app.request(`/api/v1/videos/${video.id}/object-annotations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ class_id: cls, frame_ms: 500, bbox: [0.1, 0.2, 0.3, 0.4] }),
+    });
+    expect(res.status).toBe(201);
+    const list = (await (await app.request(`/api/v1/videos/${video.id}/object-annotations`)).json()) as {
+      total: number;
+    };
+    expect(list.total).toBe(1);
+  });
+
+  it("сопоставляет label детектора с каталогом", async () => {
+    const { app } = makeApp();
+    const created = await app.request("/api/v1/assets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Бутылка", detector_label: "bottle" }),
+    });
+    expect(created.status).toBe(201);
+    const asset = (await created.json()) as { id: string };
+
+    const event = await app.request("/api/v1/assets/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ camera_id: 1, type: "picked", ts_ms: 1000, label: "bottle" }),
+    });
+    expect(event.status).toBe(201);
+    const row = (await event.json()) as { catalog_id: string | null };
+    expect(row.catalog_id).toBe(asset.id);
+  });
+
+  it("аудио-маршруты работают без воркера и отдают транскрипт", async () => {
+    const { app, db } = makeApp();
+    expect((await app.request("/api/v1/audio/status")).status).toBe(200);
+    expect((await app.request("/api/v1/audio/trigger", { method: "POST" })).status).toBe(503);
+
+    db.insertAudioSession({
+      id: "aud_test",
+      source_id: "1",
+      t0_wall_ms: 1000,
+      status: "ready",
+      wav_key: "audio/1/aud_test.wav",
+    });
+    db.insertTranscript({
+      session_id: "aud_test",
+      text: "Здравствуйте, что будете?",
+      segments: [{ start_ms: 0, end_ms: 1000, text: "Здравствуйте, что будете?" }],
+    });
+    const res = await app.request("/api/v1/transcripts?session_id=aud_test");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { transcript: { text: string }; segments: unknown[] };
+    expect(body.transcript.text).toContain("Здравствуйте");
+    expect(body.segments).toHaveLength(1);
+  });
+
+  it("создаёт проект, дорожку и сегмент таймлайна", async () => {
+    const { app, db } = makeApp();
+    const video = db.insertVideo({
+      id: "vid_timeline",
+      filename: "clip.mp4",
+      path_key: "videos/clip.mp4",
+      imported_at: new Date().toISOString(),
+      status: "ready",
+    });
+    const project = await app.request("/api/v1/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Тест" }),
+    });
+    expect(project.status).toBe(201);
+    const projectRow = (await project.json()) as { id: string };
+
+    const track = await app.request(`/api/v1/projects/${projectRow.id}/tracks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Video 1", kind: "video" }),
+    });
+    expect(track.status).toBe(201);
+    const trackRow = (await track.json()) as { id: string };
+
+    const item = await app.request(`/api/v1/projects/${projectRow.id}/items`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        track_id: trackRow.id,
+        source_kind: "video",
+        source_id: video.id,
+        in_ms: 0,
+        out_ms: 2000,
+      }),
+    });
+    expect(item.status).toBe(201);
+
+    const loaded = (await (await app.request(`/api/v1/projects/${projectRow.id}`)).json()) as {
+      tracks: unknown[];
+      items: unknown[];
+    };
+    expect(loaded.tracks).toHaveLength(1);
+    expect(loaded.items).toHaveLength(1);
   });
 
   it("rejects bad aspect ratio with 422", async () => {
@@ -254,7 +449,7 @@ describe("Политика хранения", () => {
       policy: { video_days: number; clip_days: number };
     };
     expect(body.dry_run).toBe(true);
-    expect(body.candidates).toEqual({ videos: 0, clips: 0, captures: 0 });
+    expect(body.candidates).toEqual({ videos: 0, clips: 0, captures: 0, audio: 0, renders: 0 });
     expect(body.policy.video_days).toBe(0);
   });
 });
@@ -268,6 +463,16 @@ describe("PIN-доступ", () => {
     process.env.BARISTA_PIN = "2222";
     try {
       expect((await app.request("/api/v1/system")).status).toBe(401);
+      expect((await app.request("/api/v1/health")).status).toBe(200);
+      expect((await app.request("/api/docs")).status).toBe(200);
+      for (const [method, path] of [
+        ["GET", "/api/status"],
+        ["POST", "/api/start"],
+        ["POST", "/api/stop"],
+        ["GET", "/stream"],
+      ] as const) {
+        expect((await app.request(path, { method })).status, path).toBe(401);
+      }
 
       const bad = await app.request("/api/v1/auth/login", {
         method: "POST",
@@ -275,6 +480,20 @@ describe("PIN-доступ", () => {
         body: JSON.stringify({ pin: "0000" }),
       });
       expect(bad.status).toBe(401);
+
+      for (let i = 0; i < 5; i += 1) {
+        await app.request("/api/v1/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.9" },
+          body: JSON.stringify({ pin: "0000" }),
+        });
+      }
+      const blocked = await app.request("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "10.0.0.9" },
+        body: JSON.stringify({ pin: "0000" }),
+      });
+      expect(blocked.status).toBe(429);
 
       const owner = await app.request("/api/v1/auth/login", {
         method: "POST",
@@ -285,6 +504,10 @@ describe("PIN-доступ", () => {
       const cookie = owner.headers.get("set-cookie")?.split(";")[0] ?? "";
       expect(cookie).toContain("cv_auth=");
       expect((await app.request("/api/v1/system", { headers: { cookie } })).status).toBe(200);
+      expect((await app.request("/api/status", { headers: { cookie } })).status).toBe(200);
+      expect(
+        (await app.request("/api/stop", { method: "POST", headers: { cookie } })).status,
+      ).toBe(200);
 
       const barista = await app.request("/api/v1/auth/login", {
         method: "POST",

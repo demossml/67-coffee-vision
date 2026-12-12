@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { loadavg } from "node:os";
 import { resolve } from "node:path";
 
+import { ActivityEngine } from "./activity.js";
 import type { Config } from "./config.js";
 import { FrameParser } from "./frame_parser.js";
 import { InteractionEngine } from "./interaction_engine.js";
@@ -51,6 +52,7 @@ export interface LiveDeps {
   onZone?: (cameraId: number, zoneId: string, present: boolean) => void;
   onTracks?: (cameraId: number, tracks: Track[]) => void;
   onInteractions?: (cameraId: number, events: unknown[]) => void;
+  onActivity?: (cameraId: number, events: unknown[]) => void;
 }
 
 export interface LiveStatus {
@@ -91,6 +93,9 @@ export class LiveBridge {
   readonly ring: RingBuffer;
   private readonly objectTracker = new ObjectTracker();
   private readonly interactionEngine = new InteractionEngine();
+  private readonly activityEngine = new ActivityEngine();
+  private zoneCache: ZoneDef[] = [];
+  private zonesFetchedAt = 0;
 
   private readonly zoneInside = new Set<string>();
   private readonly zoneEnter = new Map<string, number>();
@@ -149,9 +154,15 @@ export class LiveBridge {
       MIN_PRESENCE: String(this.config.settings.minPresence),
       MIN_TRACKING: String(this.config.settings.minTracking),
       NUM_HANDS: String(this.config.settings.numHands),
-      HAND_MIN_DETECTION: String(this.config.settings.handMinDetection),
-      HAND_MIN_PRESENCE: String(this.config.settings.handMinPresence),
-      HAND_MIN_TRACKING: String(this.config.settings.handMinTracking),
+      HANDS_ENABLED: this.config.settings.handsEnabled ? "1" : "0",
+      HAND_OVERLAY: this.config.settings.handOverlay ? "1" : "0",
+      HAND_MIN_DETECTION_CONFIDENCE: String(this.config.settings.handMinDetection),
+      HAND_MIN_PRESENCE_CONFIDENCE: String(this.config.settings.handMinPresence),
+      HAND_MIN_TRACKING_CONFIDENCE: String(this.config.settings.handMinTracking),
+      OBJECTS_ENABLED: this.config.settings.objectsEnabled ? "1" : "0",
+      OBJECT_MODEL_PATH: process.env.OBJECT_MODEL_PATH ?? resolve(REPO_ROOT, "models/efficientdet_lite0.tflite"),
+      OBJECT_MIN_SCORE: String(this.config.settings.objectMinScore),
+      OBJECT_EVERY_N: String(this.config.settings.objectEveryN),
       MP_DELEGATE: this.config.settings.delegate,
       ...this.workerEnv(),
     };
@@ -179,6 +190,7 @@ export class LiveBridge {
   stop(): void {
     this.expectedStop = true;
     this.clearWatchdog();
+    this.flushActivities();
     if (!this.child) return;
     this.send({ stop: true });
     const child = this.child;
@@ -194,6 +206,7 @@ export class LiveBridge {
     const wasRunning = this.isRunning();
     this.expectedStop = true;
     this.clearWatchdog();
+    this.flushActivities();
     const child = this.child;
     if (child) {
       try {
@@ -217,19 +230,50 @@ export class LiveBridge {
   }
 
   applyZones(): void {
-    this.send({ zones: this.zonesList() });
+    this.zonesFetchedAt = Date.now();
+    this.zoneCache = this.fetchZones();
+    this.send({ zones: this.zoneCache });
   }
 
   setModelPath(path: string): void {
     this.send({ model_path: path });
   }
 
-  private zonesList(): ZoneDef[] {
+  private flushActivities(): void {
+    const events = this.activityEngine.flush(Date.now());
+    if (events.length > 0) this.deps.onActivity?.(this.cameraId, events);
+  }
+
+  private fetchZones(): ZoneDef[] {
     try {
       return this.deps.zones?.(this.cameraId) ?? [];
     } catch {
       return [];
     }
+  }
+
+  private zonesList(): ZoneDef[] {
+    if (Date.now() - this.zonesFetchedAt > 5_000) {
+      this.zoneCache = this.fetchZones();
+      this.zonesFetchedAt = Date.now();
+    }
+    return this.zoneCache;
+  }
+
+  private zoneAt(point: number[] | undefined): ZoneDef | null {
+    if (!point || point.length < 2) return null;
+    for (const zone of this.zonesList()) {
+      const [x, y] = point;
+      let inside = false;
+      for (let i = 0, j = zone.polygon.length - 1; i < zone.polygon.length; j = i, i += 1) {
+        const [xi, yi] = zone.polygon[i] ?? [];
+        const [xj, yj] = zone.polygon[j] ?? [];
+        if (yi === undefined || yj === undefined) continue;
+        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+      if (inside) return zone;
+    }
+    return null;
   }
 
   getStatus(): LiveStatus {
@@ -336,6 +380,7 @@ export class LiveBridge {
       min_presence: s.minPresence,
       min_tracking: s.minTracking,
       num_hands: s.numHands,
+      hand_overlay: s.handOverlay,
       hand_min_detection: s.handMinDetection,
       hand_min_presence: s.handMinPresence,
       hand_min_tracking: s.handMinTracking,
@@ -371,6 +416,10 @@ export class LiveBridge {
     if (parsed.header) {
       if (Array.isArray(parsed.header.tracks)) this.latestTracks = parsed.header.tracks;
       const rawObjects = (parsed.header as { objects?: Array<{ label: string; score: number; bbox: number[] }> }).objects;
+      const hands = Array.isArray((parsed.header as { hands?: unknown[] }).hands)
+        ? ((parsed.header as { hands: Array<{ kp: number[] }> }).hands)
+        : [];
+      let normalized: Array<{ id: string; label: string; score: number; bbox: number[]; misses: number }> = [];
       if (Array.isArray(rawObjects)) {
         const tracked = this.objectTracker.update(
           rawObjects.map((item) => ({
@@ -380,21 +429,33 @@ export class LiveBridge {
           })),
           wallMs,
         );
-        const normalized = tracked.map((track: { id: string; label: string; score: number; bbox: number[]; misses: number }) => ({
+        normalized = tracked.map((track: { id: string; label: string; score: number; bbox: number[]; misses: number }) => ({
           id: track.id, label: track.label, score: track.score, bbox: track.bbox, misses: track.misses,
         }));
         (parsed.header as { objects?: unknown }).objects = normalized;
-        const hands = Array.isArray((parsed.header as { hands?: unknown[] }).hands)
-          ? ((parsed.header as { hands: Array<{ kp: number[] }> }).hands)
-          : [];
-        const interactions = this.interactionEngine.update(
-          wallMs,
-          normalized.map((t) => ({ id: t.id, label: t.label, score: t.score, bbox: t.bbox as [number, number, number, number] })),
-          hands,
-        );
+        const interactions = this.interactionEngine
+          .update(
+            wallMs,
+            normalized.map((t) => ({ id: t.id, label: t.label, score: t.score, bbox: t.bbox as [number, number, number, number] })),
+            hands,
+          )
+          .map((event) => ({
+            ...event,
+            zone_id: this.zoneAt(event.to ?? event.from)?.id ?? null,
+          }));
         (parsed.header as { interactions?: unknown }).interactions = interactions;
         if (interactions.length > 0) this.deps.onInteractions?.(this.cameraId, interactions);
       }
+      const poses = Array.isArray((parsed.header as { poses?: unknown[] }).poses)
+        ? ((parsed.header as { poses: Array<{ kp: number[] }> }).poses)
+        : [];
+      const activities = this.activityEngine.update(wallMs, {
+        objects: normalized.map((object) => ({ label: object.label, bbox: object.bbox })),
+        hands,
+        poses,
+        zones: this.zonesList(),
+      });
+      if (activities.length > 0) this.deps.onActivity?.(this.cameraId, activities);
       if (typeof parsed.header.ts_ms === "number") this.latestFrameTs = parsed.header.ts_ms;
       const now = Date.now();
       if (this.latestTracks.length > 0 && now - this.lastTrackPersist > 1000) {

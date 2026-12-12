@@ -1,0 +1,2 @@
+ALTER TABLE clips ADD COLUMN sha256 TEXT;
+ALTER TABLE clips ADD COLUMN manifest_json TEXT;

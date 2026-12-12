@@ -16,6 +16,17 @@ else
   echo "MISSING — запустите ./scripts/setup.sh"
 fi
 
+echo "=== Object Detector ==="
+if [ -f models/efficientdet_lite0.tflite ]; then
+  echo "OK ($(wc -c < models/efficientdet_lite0.tflite | tr -d ' ') байт)"
+else
+  echo "MISSING — запустите ./scripts/setup.sh"
+fi
+
+echo "=== Audio / ASR (optional) ==="
+.venv/bin/python -c "import sounddevice" 2>/dev/null && echo "sounddevice OK" || echo "MISSING sounddevice (pip install -r tools/python/requirements.txt)"
+.venv/bin/python -c "import faster_whisper" 2>/dev/null && echo "faster-whisper OK" || echo "MISSING faster-whisper (AUDIO_TRANSCRIBE будет падать)"
+
 echo "=== Node / npm ==="
 node --version
 npm --version

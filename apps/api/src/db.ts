@@ -25,9 +25,23 @@ export class Db {
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.conn = new DatabaseSync(path);
+    // PRAGMA из 001 выполняется только при первой миграции; на существующей БД задаём явно.
+    this.conn.exec("PRAGMA foreign_keys = ON");
     runMigrations(this.conn);
     this.seedClasses();
     this.seedPoseModel();
+    this.closeStaleSessions();
+  }
+
+  private closeStaleSessions(): void {
+    this.run(
+      `UPDATE activity_windows SET ended_ms=COALESCE(ended_ms, started_ms), status='stale'
+       WHERE ended_ms IS NULL`,
+    );
+    this.run(
+      `UPDATE audio_sessions SET t1_wall_ms=COALESCE(t1_wall_ms, t0_wall_ms), status='interrupted'
+       WHERE status='recording'`,
+    );
   }
 
   close(): void {
@@ -311,6 +325,15 @@ export class Db {
     );
   }
 
+  countDatasetItemsForAnnotation(annotationId: string): number {
+    return (
+      this.one<{ c: number }>(
+        "SELECT COUNT(*) AS c FROM dataset_items WHERE annotation_id=?",
+        annotationId,
+      )?.c ?? 0
+    );
+  }
+
   listDatasetItems(datasetId: string): Row[] {
     return this.rows(
       `SELECT di.*, a.class_id, a.start_ms, a.end_ms, a.video_id
@@ -423,19 +446,21 @@ export class Db {
     const existing = this.one("SELECT id FROM zones WHERE id=?", id);
     if (existing) {
       this.run(
-        "UPDATE zones SET name=?, purpose=?, polygon_json=?, version=version+1 WHERE id=?",
+        "UPDATE zones SET name=?, purpose=?, audio_trigger=?, polygon_json=?, version=version+1 WHERE id=?",
         row.name,
         row.purpose ?? null,
+        row.audio_trigger ? 1 : 0,
         row.polygon_json,
         id,
       );
     } else {
       this.run(
-        "INSERT INTO zones (id, camera_id, name, purpose, polygon_json) VALUES (?,?,?,?,?)",
+        "INSERT INTO zones (id, camera_id, name, purpose, audio_trigger, polygon_json) VALUES (?,?,?,?,?,?)",
         id,
         row.camera_id,
         row.name,
         row.purpose ?? null,
+        row.audio_trigger ? 1 : 0,
         row.polygon_json,
       );
     }
@@ -445,11 +470,13 @@ export class Db {
   insertInteraction(row: Row): Row {
     const id = String(row.id ?? newId("int_"));
     this.run(
-      `INSERT INTO interaction_events (id, camera_id, object_id, label, type, status, confidence, ts_ms, from_json, to_json, states_json, fid, fid_before, fid_after, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO interaction_events (id, camera_id, object_id, label, type, status, confidence, ts_ms,
+         from_json, to_json, states_json, fid, fid_before, fid_after, zone_id, evidence_key, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       id, row.camera_id, row.object_id, row.label, row.type, row.status,
       row.confidence ?? null, row.ts_ms, JSON.stringify(row.from ?? null), JSON.stringify(row.to ?? null),
-      JSON.stringify(row.states ?? []), row.fid ?? null, row.fid_before ?? null, row.fid_after ?? null, nowIso(),
+      JSON.stringify(row.states ?? []), row.fid ?? null, row.fid_before ?? null, row.fid_after ?? null,
+      row.zone_id ?? null, row.evidence_key ?? null, nowIso(),
     );
     return this.one("SELECT * FROM interaction_events WHERE id=?", id)!;
   }
@@ -458,6 +485,439 @@ export class Db {
     return cameraId !== undefined
       ? this.rows("SELECT * FROM interaction_events WHERE camera_id=? ORDER BY ts_ms DESC LIMIT ?", cameraId, limit)
       : this.rows("SELECT * FROM interaction_events ORDER BY ts_ms DESC LIMIT ?", limit);
+  }
+
+  insertObjectCatalog(row: Row): Row {
+    const id = String(row.id ?? newId("as_"));
+    this.run(
+      `INSERT INTO object_catalog (id, site_id, name, sku, kind, unit, critical, detector_label, metadata_json, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      row.site_id ?? "main",
+      row.name,
+      row.sku ?? null,
+      row.kind ?? "item",
+      row.unit ?? "piece",
+      row.critical ? 1 : 0,
+      row.detector_label ?? null,
+      JSON.stringify(row.metadata ?? null),
+      nowIso(),
+    );
+    return this.one("SELECT * FROM object_catalog WHERE id=?", id)!;
+  }
+
+  listObjectCatalog(siteId = "main"): Row[] {
+    return this.rows("SELECT * FROM object_catalog WHERE site_id=? ORDER BY name", siteId);
+  }
+
+  getObjectCatalog(id: string): Row | undefined {
+    return this.one("SELECT * FROM object_catalog WHERE id=?", id);
+  }
+
+  findCatalogByLabel(siteId: string, label: string): Row | undefined {
+    return this.one(
+      "SELECT * FROM object_catalog WHERE site_id=? AND detector_label=? ORDER BY created_at LIMIT 1",
+      siteId,
+      label,
+    );
+  }
+
+  insertObjectEvent(row: Row): Row {
+    const id = String(row.id ?? newId("oe_"));
+    const siteId = String(row.site_id ?? "main");
+    const catalogId = row.catalog_id
+      ?? (row.label ? this.findCatalogByLabel(siteId, String(row.label))?.id : null)
+      ?? null;
+    this.run(
+      `INSERT INTO object_events (id, site_id, camera_id, zone_id, object_track_id, catalog_id,
+         label, type, ts_ms, confidence, status, fid, evidence_key, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      siteId,
+      row.camera_id,
+      row.zone_id ?? null,
+      row.object_track_id ?? null,
+      catalogId,
+      row.label ?? null,
+      row.type,
+      row.ts_ms,
+      row.confidence ?? null,
+      row.status ?? "detected",
+      row.fid ?? null,
+      row.evidence_key ?? null,
+      nowIso(),
+    );
+    return this.one("SELECT * FROM object_events WHERE id=?", id)!;
+  }
+
+  listObjectEvents(options: { cameraId?: number; catalogId?: string; limit?: number } = {}): Row[] {
+    const limit = Math.min(1000, Math.max(1, options.limit ?? 200));
+    if (options.cameraId !== undefined) {
+      return this.rows(
+        "SELECT * FROM object_events WHERE camera_id=? ORDER BY ts_ms DESC LIMIT ?",
+        options.cameraId,
+        limit,
+      );
+    }
+    if (options.catalogId) {
+      return this.rows(
+        "SELECT * FROM object_events WHERE catalog_id=? ORDER BY ts_ms DESC LIMIT ?",
+        options.catalogId,
+        limit,
+      );
+    }
+    return this.rows("SELECT * FROM object_events ORDER BY ts_ms DESC LIMIT ?", limit);
+  }
+
+  insertObjectAnnotation(row: Row): Row {
+    const id = String(row.id ?? newId("oa_"));
+    this.run(
+      `INSERT INTO object_annotations (id, video_id, frame_ms, class_id, bbox_json, track_id, source, status, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+      id,
+      row.video_id,
+      row.frame_ms,
+      row.class_id,
+      JSON.stringify(row.bbox),
+      row.track_id ?? null,
+      row.source ?? "manual",
+      row.status ?? "confirmed",
+      nowIso(),
+    );
+    return this.one("SELECT * FROM object_annotations WHERE id=?", id)!;
+  }
+
+  listObjectAnnotations(videoId: string): Row[] {
+    return this.rows(
+      "SELECT * FROM object_annotations WHERE video_id=? ORDER BY frame_ms, created_at",
+      videoId,
+    );
+  }
+
+  insertActivity(row: Row): Row {
+    const id = String(row.id ?? newId("act_"));
+    this.run(
+      `INSERT INTO activity_windows (id, site_id, camera_id, track_id, type, zone_id,
+         started_ms, ended_ms, duration_ms, confidence, status, evidence_key, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      row.site_id ?? "main",
+      row.camera_id,
+      row.track_id ?? null,
+      row.type,
+      row.zone_id ?? null,
+      row.started_ms,
+      row.ended_ms ?? null,
+      row.duration_ms ?? null,
+      row.confidence ?? null,
+      row.status ?? "detected",
+      row.evidence_key ?? null,
+      nowIso(),
+    );
+    return this.one("SELECT * FROM activity_windows WHERE id=?", id)!;
+  }
+
+  updateActivity(id: string, fields: Row): Row | undefined {
+    const keys = Object.keys(fields);
+    if (keys.length === 0) return this.one("SELECT * FROM activity_windows WHERE id=?", id);
+    this.run(
+      `UPDATE activity_windows SET ${keys.map((key) => `${key}=?`).join(", ")} WHERE id=?`,
+      ...keys.map((key) => fields[key]),
+      id,
+    );
+    return this.one("SELECT * FROM activity_windows WHERE id=?", id);
+  }
+
+  listActivities(options: { cameraId?: number; type?: string; limit?: number } = {}): Row[] {
+    const limit = Math.min(1000, Math.max(1, options.limit ?? 200));
+    if (options.cameraId !== undefined) {
+      return this.rows(
+        "SELECT * FROM activity_windows WHERE camera_id=? ORDER BY started_ms DESC LIMIT ?",
+        options.cameraId,
+        limit,
+      );
+    }
+    if (options.type) {
+      return this.rows(
+        "SELECT * FROM activity_windows WHERE type=? ORDER BY started_ms DESC LIMIT ?",
+        options.type,
+        limit,
+      );
+    }
+    return this.rows("SELECT * FROM activity_windows ORDER BY started_ms DESC LIMIT ?", limit);
+  }
+
+  insertAudioSession(row: Row): Row {
+    const id = String(row.id ?? newId("aud_"));
+    this.run(
+      `INSERT INTO audio_sessions (id, site_id, source_id, camera_id, zone_id, t0_wall_ms, t1_wall_ms,
+         wav_key, duration_ms, bytes, status, consent, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      row.site_id ?? "main",
+      row.source_id,
+      row.camera_id ?? null,
+      row.zone_id ?? null,
+      row.t0_wall_ms,
+      row.t1_wall_ms ?? null,
+      row.wav_key ?? null,
+      row.duration_ms ?? null,
+      row.bytes ?? null,
+      row.status ?? "recording",
+      row.consent ?? "policy",
+      nowIso(),
+    );
+    return this.one("SELECT * FROM audio_sessions WHERE id=?", id)!;
+  }
+
+  updateAudioSession(id: string, fields: Row): Row | undefined {
+    const keys = Object.keys(fields);
+    if (keys.length === 0) return this.one("SELECT * FROM audio_sessions WHERE id=?", id);
+    this.run(
+      `UPDATE audio_sessions SET ${keys.map((key) => `${key}=?`).join(", ")} WHERE id=?`,
+      ...keys.map((key) => fields[key]),
+      id,
+    );
+    return this.one("SELECT * FROM audio_sessions WHERE id=?", id);
+  }
+
+  getAudioSession(id: string): Row | undefined {
+    return this.one("SELECT * FROM audio_sessions WHERE id=?", id);
+  }
+
+  listAudioSessions(limit = 100): Row[] {
+    return this.rows(
+      "SELECT * FROM audio_sessions ORDER BY t0_wall_ms DESC LIMIT ?",
+      Math.min(1000, Math.max(1, limit)),
+    );
+  }
+
+  insertTranscript(row: Row): Row {
+    const id = String(row.id ?? newId("tr_"));
+    this.run(
+      `INSERT INTO transcripts (id, session_id, model, language, text, segments_json, created_at)
+       VALUES (?,?,?,?,?,?,?)`,
+      id,
+      row.session_id,
+      row.model ?? null,
+      row.language ?? null,
+      row.text,
+      JSON.stringify(row.segments ?? []),
+      nowIso(),
+    );
+    const segments = Array.isArray(row.segments) ? row.segments : [];
+    const stmt = this.conn.prepare(
+      `INSERT INTO transcript_segments (id, transcript_id, start_ms, end_ms, text, speaker, confidence)
+       VALUES (?,?,?,?,?,?,?)`,
+    );
+    for (const segment of segments as Row[]) {
+      stmt.run(
+        newId("seg_"),
+        id,
+        Number(segment.start_ms ?? 0),
+        Number(segment.end_ms ?? 0),
+        String(segment.text ?? ""),
+        segment.speaker == null ? null : String(segment.speaker),
+        segment.confidence == null ? null : Number(segment.confidence),
+      );
+    }
+    return this.one("SELECT * FROM transcripts WHERE id=?", id)!;
+  }
+
+  getTranscriptForSession(sessionId: string): Row | undefined {
+    return this.one("SELECT * FROM transcripts WHERE session_id=? ORDER BY created_at DESC", sessionId);
+  }
+
+  listTranscriptSegments(transcriptId: string): Row[] {
+    return this.rows(
+      "SELECT * FROM transcript_segments WHERE transcript_id=? ORDER BY start_ms",
+      transcriptId,
+    );
+  }
+
+  insertDialogueAnalysis(row: Row): Row {
+    const id = String(row.id ?? newId("dlg_"));
+    this.run(
+      `INSERT INTO dialogue_analyses (id, session_id, summary, metrics_json, evidence_json, created_at)
+       VALUES (?,?,?,?,?,?)`,
+      id,
+      row.session_id,
+      row.summary,
+      JSON.stringify(row.metrics ?? null),
+      JSON.stringify(row.evidence ?? []),
+      nowIso(),
+    );
+    return this.one("SELECT * FROM dialogue_analyses WHERE id=?", id)!;
+  }
+
+  listDialogueAnalyses(sessionId?: string, limit = 100): Row[] {
+    return sessionId
+      ? this.rows(
+          "SELECT * FROM dialogue_analyses WHERE session_id=? ORDER BY created_at DESC LIMIT ?",
+          sessionId,
+          limit,
+        )
+      : this.rows("SELECT * FROM dialogue_analyses ORDER BY created_at DESC LIMIT ?", limit);
+  }
+
+  insertProject(row: Row): Row {
+    const id = String(row.id ?? newId("prj_"));
+    const now = nowIso();
+    this.run(
+      "INSERT INTO projects (id, site_id, name, settings_json, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+      id,
+      row.site_id ?? "main",
+      row.name,
+      JSON.stringify(row.settings ?? {}),
+      now,
+      now,
+    );
+    return this.one("SELECT * FROM projects WHERE id=?", id)!;
+  }
+
+  listProjects(): Row[] {
+    return this.rows("SELECT * FROM projects ORDER BY updated_at DESC");
+  }
+
+  getProject(id: string): Row | undefined {
+    return this.one("SELECT * FROM projects WHERE id=?", id);
+  }
+
+  insertTrack(row: Row): Row {
+    const id = String(row.id ?? newId("trk_"));
+    this.run(
+      "INSERT INTO timeline_tracks (id, project_id, kind, name, sort, muted, locked) VALUES (?,?,?,?,?,?,?)",
+      id,
+      row.project_id,
+      row.kind ?? "video",
+      row.name ?? "Video",
+      row.sort ?? 0,
+      row.muted ? 1 : 0,
+      row.locked ? 1 : 0,
+    );
+    return this.one("SELECT * FROM timeline_tracks WHERE id=?", id)!;
+  }
+
+  listTimelineTracks(projectId: string): Row[] {
+    return this.rows(
+      "SELECT * FROM timeline_tracks WHERE project_id=? ORDER BY sort, name",
+      projectId,
+    );
+  }
+
+  insertTimelineItem(row: Row): Row {
+    const id = String(row.id ?? newId("ti_"));
+    this.run(
+      `INSERT INTO timeline_items (id, track_id, source_kind, source_id, in_ms, out_ms, start_ms,
+         duration_ms, text, style_json, sort)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      row.track_id,
+      row.source_kind,
+      row.source_id,
+      row.in_ms ?? 0,
+      row.out_ms ?? null,
+      row.start_ms ?? 0,
+      row.duration_ms ?? null,
+      row.text ?? null,
+      JSON.stringify(row.style ?? null),
+      row.sort ?? 0,
+    );
+    return this.one("SELECT * FROM timeline_items WHERE id=?", id)!;
+  }
+
+  listTimelineItems(projectId: string): Row[] {
+    return this.rows(
+      `SELECT ti.* FROM timeline_items ti
+       JOIN timeline_tracks tt ON tt.id=ti.track_id
+       WHERE tt.project_id=? ORDER BY tt.sort, ti.sort, ti.start_ms`,
+      projectId,
+    );
+  }
+
+  deleteTimelineItem(projectId: string, itemId: string): boolean {
+    const before = this.one(
+      `SELECT ti.id FROM timeline_items ti JOIN timeline_tracks tt ON tt.id=ti.track_id
+       WHERE ti.id=? AND tt.project_id=?`,
+      itemId,
+      projectId,
+    );
+    if (!before) return false;
+    this.run("DELETE FROM timeline_items WHERE id=?", itemId);
+    return true;
+  }
+
+  deleteTimelineTrack(projectId: string, trackId: string): boolean {
+    const track = this.one(
+      "SELECT id FROM timeline_tracks WHERE id=? AND project_id=?",
+      trackId,
+      projectId,
+    );
+    if (!track) return false;
+    this.run("DELETE FROM timeline_items WHERE track_id=?", trackId);
+    this.run("DELETE FROM timeline_tracks WHERE id=?", trackId);
+    return true;
+  }
+
+  insertRender(row: Row): Row {
+    const id = String(row.id ?? newId("rnd_"));
+    this.run(
+      `INSERT INTO renders (id, project_id, status, path_key, sha256, duration_ms, manifest_json, error, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+      id,
+      row.project_id,
+      row.status ?? "queued",
+      row.path_key ?? null,
+      row.sha256 ?? null,
+      row.duration_ms ?? null,
+      JSON.stringify(row.manifest ?? null),
+      row.error ?? null,
+      nowIso(),
+    );
+    return this.one("SELECT * FROM renders WHERE id=?", id)!;
+  }
+
+  updateRender(id: string, fields: Row): Row | undefined {
+    const keys = Object.keys(fields);
+    if (keys.length === 0) return this.one("SELECT * FROM renders WHERE id=?", id);
+    this.run(
+      `UPDATE renders SET ${keys.map((key) => `${key}=?`).join(", ")} WHERE id=?`,
+      ...keys.map((key) => fields[key]),
+      id,
+    );
+    return this.one("SELECT * FROM renders WHERE id=?", id);
+  }
+
+  getRender(id: string): Row | undefined {
+    return this.one("SELECT * FROM renders WHERE id=?", id);
+  }
+
+  listRenders(projectId?: string): Row[] {
+    return projectId
+      ? this.rows("SELECT * FROM renders WHERE project_id=? ORDER BY created_at DESC", projectId)
+      : this.rows("SELECT * FROM renders ORDER BY created_at DESC LIMIT 200");
+  }
+
+  insertAudit(row: Row): void {
+    this.run(
+      `INSERT INTO audit_log (id, at, actor, action, entity, entity_id, ip, meta_json)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      newId("aud_"),
+      nowIso(),
+      row.actor ?? null,
+      row.action,
+      row.entity ?? null,
+      row.entity_id ?? null,
+      row.ip ?? null,
+      JSON.stringify(row.meta ?? null),
+    );
+  }
+
+  listAudit(limit = 200): Row[] {
+    return this.rows(
+      "SELECT * FROM audit_log ORDER BY at DESC LIMIT ?",
+      Math.min(1000, Math.max(1, limit)),
+    );
   }
 
   insertMirage(row: Row): Row {
@@ -499,10 +959,12 @@ export class Db {
     const id = String(row.id ?? newId("cap_"));
     this.run(
       `INSERT INTO captures (id, camera_id, kind, t0_ms, t1_ms, fps, width, height, frame_count,
-         mp4_key, meta_key, bytes, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         mp4_key, meta_key, bytes, sha256, manifest_json, status, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       id, row.camera_id, row.kind, row.t0_ms, row.t1_ms ?? null, row.fps ?? null,
       row.width ?? null, row.height ?? null, row.frame_count ?? null, row.mp4_key ?? null,
-      row.meta_key ?? null, row.bytes ?? null, row.status ?? "ready", nowIso(),
+      row.meta_key ?? null, row.bytes ?? null, row.sha256 ?? null, row.manifest_json ?? null,
+      row.status ?? "ready", nowIso(),
     );
     return this.one("SELECT * FROM captures WHERE id=?", id)!;
   }
@@ -513,6 +975,17 @@ export class Db {
 
   deleteCapture(id: string): void {
     this.run("DELETE FROM captures WHERE id=?", id);
+  }
+
+  deleteAudioSession(id: string): void {
+    this.run(
+      `DELETE FROM transcript_segments WHERE transcript_id IN (SELECT id FROM transcripts WHERE session_id=?)`,
+      id,
+    );
+    this.run("DELETE FROM transcripts WHERE session_id=?", id);
+    this.run("DELETE FROM dialogue_analyses WHERE session_id=?", id);
+    this.run("DELETE FROM speaker_turns WHERE session_id=?", id);
+    this.run("DELETE FROM audio_sessions WHERE id=?", id);
   }
 
   listCaptures(cameraId?: number): Row[] {
@@ -673,14 +1146,16 @@ export class Db {
   insertClip(row: Row): Row {
     const id = String(row.id ?? newId("clip_"));
     this.run(
-      `INSERT INTO clips (id, event_id, video_id, path_key, start_ms, end_ms, created_at)
-       VALUES (?,?,?,?,?,?,?)`,
+      `INSERT INTO clips (id, event_id, video_id, path_key, start_ms, end_ms, sha256, manifest_json, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
       id,
       row.event_id ?? null,
       row.video_id,
       row.path_key,
       row.start_ms,
       row.end_ms,
+      row.sha256 ?? null,
+      row.manifest_json ?? null,
       nowIso(),
     );
     return this.one("SELECT * FROM clips WHERE id=?", id)!;

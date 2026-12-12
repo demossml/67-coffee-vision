@@ -1,26 +1,37 @@
 import { zValidator } from "@hono/zod-validator";
 /** Zod-схемы API v1: единая валидация запросов. */
+import { SETTING_RANGES } from "@edgevision/shared";
 import { z } from "zod";
+
+const R = SETTING_RANGES;
+const num = (range: { min: number; max: number }) => z.number().min(range.min).max(range.max);
+const int = (range: { min: number; max: number }) =>
+  z.number().int().min(range.min).max(range.max);
 
 const statusEnum = z.enum(["detected", "uncertain", "confirmed", "rejected"]);
 
 export const SettingsPatchSchema = z
   .object({
-    analysis_fps: z.number().min(1).max(15).optional(),
-    stream_jpeg_quality: z.number().int().min(40).max(95).optional(),
-    process_width: z.number().int().min(320).max(1280).optional(),
-    process_height: z.number().int().min(180).max(720).optional(),
-    stream_max_fps: z.number().min(1).max(30).optional(),
-    retention_video_days: z.number().int().min(0).max(3650).optional(),
-    retention_clip_days: z.number().int().min(0).max(3650).optional(),
-    num_poses: z.number().int().min(1).max(4).optional(),
-    min_detection: z.number().min(0.1).max(0.9).optional(),
-    min_presence: z.number().min(0.1).max(0.9).optional(),
-    min_tracking: z.number().min(0.1).max(0.9).optional(),
-    num_hands: z.number().int().min(1).max(4).optional(),
-    hand_min_detection: z.number().min(0.1).max(0.9).optional(),
-    hand_min_presence: z.number().min(0.1).max(0.9).optional(),
-    hand_min_tracking: z.number().min(0.1).max(0.9).optional(),
+    analysis_fps: num(R.analysis_fps).optional(),
+    stream_jpeg_quality: int(R.stream_jpeg_quality).optional(),
+    process_width: int(R.process_width).optional(),
+    process_height: int(R.process_height).optional(),
+    stream_max_fps: num(R.stream_max_fps).optional(),
+    retention_video_days: int(R.retention_video_days).optional(),
+    retention_clip_days: int(R.retention_clip_days).optional(),
+    num_poses: int(R.pose_num_poses).optional(),
+    min_detection: num(R.pose_min_detection).optional(),
+    min_presence: num(R.pose_min_presence).optional(),
+    min_tracking: num(R.pose_min_tracking).optional(),
+    num_hands: int(R.hand_num_hands).optional(),
+    hands_enabled: z.boolean().optional(),
+    hand_overlay: z.boolean().optional(),
+    objects_enabled: z.boolean().optional(),
+    object_min_score: num(R.object_min_score).optional(),
+    object_every_n: int(R.object_every_n).optional(),
+    hand_min_detection: num(R.hand_min_detection).optional(),
+    hand_min_presence: num(R.hand_min_presence).optional(),
+    hand_min_tracking: num(R.hand_min_tracking).optional(),
     delegate: z.enum(["CPU", "GPU"]).optional(),
     event_dwell_ms: z.number().int().min(1000).max(600000).optional(),
     event_debounce_ms: z.number().int().min(0).max(60000).optional(),
@@ -30,6 +41,80 @@ export const SettingsPatchSchema = z
     event_merge_gap_ms: z.number().int().min(0).max(600000).optional(),
     pose_overlay: z.boolean().optional(),
     show_points: z.boolean().optional(),
+  })
+  .strict();
+
+export const ProjectCreateSchema = z
+  .object({
+    name: z.string().min(1).max(200),
+    settings: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict();
+
+export const ProjectPatchSchema = z
+  .object({
+    name: z.string().min(1).max(200).optional(),
+    settings: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict();
+
+export const TrackCreateSchema = z
+  .object({
+    kind: z.enum(["video", "audio", "text"]).optional(),
+    name: z.string().min(1).max(120),
+    sort: z.number().int().min(0).max(1000).optional(),
+  })
+  .strict();
+
+export const TimelineItemCreateSchema = z
+  .object({
+    track_id: z.string().min(1),
+    source_kind: z.enum(["video", "clip", "capture"]),
+    source_id: z.string().min(1),
+    in_ms: z.number().int().nonnegative().optional(),
+    out_ms: z.number().int().nonnegative().nullable().optional(),
+    start_ms: z.number().int().nonnegative().optional(),
+    duration_ms: z.number().int().positive().nullable().optional(),
+    text: z.string().max(2000).nullable().optional(),
+    sort: z.number().int().min(0).max(10000).optional(),
+  })
+  .strict();
+
+export const AssetCreateSchema = z
+  .object({
+    name: z.string().min(1).max(200),
+    sku: z.string().max(120).nullable().optional(),
+    kind: z.string().max(40).optional(),
+    unit: z.string().max(20).optional(),
+    critical: z.boolean().optional(),
+    detector_label: z.string().max(80).nullable().optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict();
+
+export const AssetEventCreateSchema = z
+  .object({
+    camera_id: z.number().int().nonnegative(),
+    zone_id: z.string().max(120).nullable().optional(),
+    object_track_id: z.string().max(120).nullable().optional(),
+    catalog_id: z.string().max(120).nullable().optional(),
+    label: z.string().max(80).nullable().optional(),
+    type: z.enum(["appeared", "picked", "carried", "placed", "consumed", "missing"]),
+    ts_ms: z.number().int().nonnegative(),
+    confidence: z.number().min(0).max(1).optional(),
+    status: statusEnum.optional(),
+    evidence_key: z.string().max(300).nullable().optional(),
+  })
+  .strict();
+
+export const ObjectAnnotationCreateSchema = z
+  .object({
+    class_id: z.string().min(1),
+    frame_ms: z.number().int().nonnegative(),
+    bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+    track_id: z.string().max(120).nullable().optional(),
+    source: z.string().max(32).optional(),
+    status: statusEnum.optional(),
   })
   .strict();
 
@@ -86,6 +171,7 @@ export const ZoneSchema = z
     camera_id: z.number().int(),
     name: z.string().min(1).max(120),
     purpose: z.string().max(120).nullable().optional(),
+    audio_trigger: z.boolean().optional(),
     polygon: z.array(z.tuple([z.number(), z.number()])).min(3),
   })
   .strict();

@@ -32,3 +32,7 @@ data/*.db-wal
 data/*.db-shm
 *.log
 .DS_Store
+models/*.tflite
+data/audio/*
+data/clips/*
+data/live/*

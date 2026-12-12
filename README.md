@@ -20,8 +20,12 @@
 - **Полное использование MediaPipe**
   - Pose Landmarker (до 6 человек)
   - Hand Landmarker (до 4 рук)
-  - Face Landmarker (опционально)
+  - Object Detector (EfficientDet Lite0, `.tflite`)
   - Гибкие пороги detection / presence / tracking
+- **Имущество и действия** — каталог объектов, события «взял/перенёс/поставил», эвристики действий (телефон, готовка, обслуживание, простой).
+- **Аудио по триггеру** — микрофон → VAD → WAV → локальный ASR → транскрипт и разбор диалога (опционально).
+- **Локальный таймлайн** — сегменты, дорожки, рендер MP4 через ffmpeg, SHA-256 и манифест.
+- **Удалённый доступ** — через VPN, без публикации порта; см. `docs/REMOTE.md`.
 - **Максимум настроек** — FPS анализа, разрешение, JPEG, все confidence MediaPipe, параметры трекера, novelty/uncertainty thresholds, толщина скелета, темы, язык.
 - **Объяснения модели** — локальный ассистент и inference-окно возвращают human-readable explanation, факторы уверенности, novelty и suggested class.
 - **Активное обучение** — uncertainty + novelty sampling, очередь проверки, переобучение baseline-модели (sklearn) на размеченных данных.

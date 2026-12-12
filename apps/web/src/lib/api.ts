@@ -37,6 +37,7 @@ export type Zone = {
   camera_id: number;
   name: string;
   purpose?: string | null;
+  audio_trigger?: number | boolean;
   polygon_json: string;
   version?: number;
 };
@@ -120,6 +121,11 @@ export type RuntimeSettings = {
   min_presence: number;
   min_tracking: number;
   num_hands: number;
+  hands_enabled: boolean;
+  hand_overlay: boolean;
+  objects_enabled: boolean;
+  object_min_score: number;
+  object_every_n: number;
   hand_min_detection: number;
   hand_min_presence: number;
   hand_min_tracking: number;
@@ -154,6 +160,11 @@ export type RuntimeSettingsPatch = Partial<{
   min_presence: number;
   min_tracking: number;
   num_hands: number;
+  hands_enabled: boolean;
+  hand_overlay: boolean;
+  objects_enabled: boolean;
+  object_min_score: number;
+  object_every_n: number;
   hand_min_detection: number;
   hand_min_presence: number;
   hand_min_tracking: number;
@@ -271,6 +282,127 @@ export async function loadConfig(): Promise<void> {
   }
 }
 
+export type AssetRow = {
+  id: string;
+  name: string;
+  sku?: string | null;
+  kind: string;
+  unit: string;
+  critical: number | boolean;
+  detector_label?: string | null;
+  created_at: string;
+};
+
+export type ObjectEventRow = {
+  id: string;
+  camera_id: number;
+  zone_id?: string | null;
+  object_track_id?: string | null;
+  catalog_id?: string | null;
+  label?: string | null;
+  type: string;
+  ts_ms: number;
+  confidence?: number | null;
+  status: string;
+  fid?: number | null;
+  evidence_key?: string | null;
+  created_at: string;
+};
+
+export type ActivityRow = {
+  id: string;
+  camera_id: number;
+  type: string;
+  zone_id?: string | null;
+  started_ms: number;
+  ended_ms?: number | null;
+  duration_ms?: number | null;
+  confidence?: number | null;
+  status: string;
+  created_at: string;
+};
+
+export type AudioSessionRow = {
+  id: string;
+  source_id: string;
+  camera_id?: number | null;
+  zone_id?: string | null;
+  t0_wall_ms: number;
+  t1_wall_ms?: number | null;
+  wav_key?: string | null;
+  duration_ms?: number | null;
+  bytes?: number | null;
+  status: string;
+  created_at: string;
+};
+
+export type TranscriptSegmentRow = {
+  id: string;
+  transcript_id: string;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+  speaker?: string | null;
+  confidence?: number | null;
+};
+
+export type DialogueRow = {
+  id: string;
+  session_id: string;
+  summary: string;
+  metrics_json?: string | null;
+  evidence_json?: string | null;
+  created_at: string;
+};
+
+export type ProjectRow = {
+  id: string;
+  name: string;
+  settings_json?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TimelineTrackRow = {
+  id: string;
+  project_id: string;
+  kind: string;
+  name: string;
+  sort: number;
+};
+
+export type TimelineItemRow = {
+  id: string;
+  track_id: string;
+  source_kind: string;
+  source_id: string;
+  in_ms: number;
+  out_ms?: number | null;
+  start_ms: number;
+  text?: string | null;
+};
+
+export type RenderRow = {
+  id: string;
+  project_id: string;
+  status: string;
+  path_key?: string | null;
+  sha256?: string | null;
+  duration_ms?: number | null;
+  error?: string | null;
+  created_at: string;
+};
+
+export type ObjectAnnotationRow = {
+  id: string;
+  video_id: string;
+  frame_ms: number;
+  class_id: string;
+  bbox_json: string;
+  status: string;
+  created_at: string;
+};
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(`${apiBase}${path}`, {
     headers: { Accept: "application/json", ...(init?.headers || {}) },
@@ -333,6 +465,106 @@ export const api = {
       }[];
       total: number;
     }>("/api/v1/vlm-models"),
+  projects: () => req<{ items: ProjectRow[]; total: number }>("/api/v1/projects"),
+  createProject: (body: { name: string; settings?: Record<string, unknown> }) =>
+    req<ProjectRow>("/api/v1/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  project: (id: string) =>
+    req<ProjectRow & { tracks: TimelineTrackRow[]; items: TimelineItemRow[]; renders: RenderRow[] }>(
+      `/api/v1/projects/${id}`,
+    ),
+  createTrack: (projectId: string, body: { name: string; kind?: string; sort?: number }) =>
+    req<TimelineTrackRow>(`/api/v1/projects/${projectId}/tracks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  createTimelineItem: (
+    projectId: string,
+    body: {
+      track_id: string;
+      source_kind: "video" | "clip" | "capture";
+      source_id: string;
+      in_ms?: number;
+      out_ms?: number | null;
+      start_ms?: number;
+      sort?: number;
+    },
+  ) =>
+    req<TimelineItemRow>(`/api/v1/projects/${projectId}/items`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteTimelineItem: (projectId: string, itemId: string) =>
+    req<{ ok: boolean }>(`/api/v1/projects/${projectId}/items/${itemId}`, { method: "DELETE" }),
+  renderProject: (projectId: string) =>
+    req<{ render: RenderRow; job: unknown }>(`/api/v1/projects/${projectId}/render`, { method: "POST" }),
+  renderFileUrl: (id: string) => `${apiBase}/api/v1/renders/${id}/file`,
+  audioStatus: () =>
+    req<{ enabled: boolean; running: boolean; active_session_id: string | null; error: string | null }>(
+      "/api/v1/audio/status",
+    ),
+  audioSessions: () => req<{ items: AudioSessionRow[]; total: number }>("/api/v1/audio/sessions"),
+  triggerAudio: (cameraId = 1, zoneId?: string) =>
+    req<{ ok: boolean; session_id: string }>("/api/v1/audio/trigger", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ camera_id: cameraId, zone_id: zoneId }),
+    }),
+  transcribeAudio: (sessionId: string) =>
+    req<unknown>(`/api/v1/audio/sessions/${sessionId}/transcribe`, { method: "POST" }),
+  transcript: (sessionId: string) =>
+    req<{
+      transcript: { id: string; text: string; language?: string | null; model?: string | null } | null;
+      segments: TranscriptSegmentRow[];
+      dialogue: DialogueRow | null;
+    }>(`/api/v1/transcripts?session_id=${encodeURIComponent(sessionId)}`),
+  dialogues: () => req<{ items: DialogueRow[] }>("/api/v1/dialogues"),
+  assets: () => req<{ items: AssetRow[]; total: number }>("/api/v1/assets"),
+  createAsset: (body: {
+    name: string;
+    sku?: string;
+    kind?: string;
+    unit?: string;
+    critical?: boolean;
+    detector_label?: string;
+  }) =>
+    req<AssetRow>("/api/v1/assets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  assetEvents: (params: { camera_id?: number; catalog_id?: string; limit?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.camera_id !== undefined) q.set("camera_id", String(params.camera_id));
+    if (params.catalog_id) q.set("catalog_id", params.catalog_id);
+    if (params.limit) q.set("limit", String(params.limit));
+    return req<{ items: ObjectEventRow[] }>(`/api/v1/assets/events?${q.toString()}`);
+  },
+  assetHistory: (id: string) =>
+    req<{ asset: AssetRow; items: ObjectEventRow[] }>(`/api/v1/assets/${id}/history`),
+  activities: (params: { camera_id?: number; type?: string; limit?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.camera_id !== undefined) q.set("camera_id", String(params.camera_id));
+    if (params.type) q.set("type", params.type);
+    if (params.limit) q.set("limit", String(params.limit));
+    return req<{ items: ActivityRow[] }>(`/api/v1/activities?${q.toString()}`);
+  },
+  objectAnnotations: (videoId: string) =>
+    req<{ items: ObjectAnnotationRow[]; total: number }>(`/api/v1/videos/${videoId}/object-annotations`),
+  createObjectAnnotation: (
+    videoId: string,
+    body: { class_id: string; frame_ms: number; bbox: [number, number, number, number]; source?: string },
+  ) =>
+    req<ObjectAnnotationRow>(`/api/v1/videos/${videoId}/object-annotations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   videos: () => req<{ items: Video[]; total: number }>("/api/v1/videos"),
   getVideo: (id: string) => req<Video>(`/api/v1/videos/${id}`),
   uploadVideo: async (file: File, cameraId?: number) => {
@@ -475,6 +707,7 @@ export const api = {
     camera_id: number;
     name: string;
     purpose?: string | null;
+    audio_trigger?: boolean;
     polygon: number[][];
   }) => req<Zone>("/api/v1/zones", { method: "PUT", body: JSON.stringify(body) }),
   deleteZone: (id: string) => req<{ ok: boolean }>(`/api/v1/zones/${id}`, { method: "DELETE" }),
