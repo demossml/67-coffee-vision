@@ -30,7 +30,14 @@ BLOCK_MS = 20
 BLOCK_SAMPLES = SAMPLE_RATE * BLOCK_MS // 1000
 AUDIO_DIR = Path(os.environ.get("AUDIO_DIR", "data/audio"))
 SOURCE_ID = os.environ.get("AUDIO_SOURCE_ID", "1")
-DEVICE = os.environ.get("AUDIO_DEVICE", "") or None
+def parse_device(value: str):
+    raw = value.strip()
+    if not raw:
+        return None
+    return int(raw) if raw.isdigit() else raw
+
+
+DEVICE = parse_device(os.environ.get("AUDIO_DEVICE", ""))
 INPUT = os.environ.get("AUDIO_INPUT", "")
 SILENCE_RMS = float(os.environ.get("AUDIO_SILENCE_RMS", "0.012"))
 PRE_ROLL_MS = int(os.environ.get("AUDIO_PRE_ROLL_MS", "20000"))
