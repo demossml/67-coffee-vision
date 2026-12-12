@@ -31,7 +31,6 @@ export default function Live() {
     // При смене источника старый fid/пауза невалидны.
     setPaused(false);
     setFid(null);
-    api.focusSource(selected).catch(() => undefined);
   }, [selected]);
 
   const start = useMutation({

@@ -921,7 +921,7 @@ export function createV1(ctx: ApiContext): Hono {
       camera_id: id,
       running: live.getStatusFor(id).running,
       buffer: live.bridge(id).ring.stats(),
-      latest_fid: live.getStatusFor(id).running ? live.getSeq(id) : null,
+      latest_fid: live.bridge(id).ring.latest()?.fid ?? null,
     });
   });
 

@@ -42,6 +42,7 @@ export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid,
   const drag = useRef<{ x: number; y: number; panX: number; panY: number; moved: boolean } | null>(null);
   const draftStart = useRef<{ x: number; y: number } | null>(null);
   const longPress = useRef<number | null>(null);
+  const draftRef = useRef<Box | null>(null);
   const pinch = useRef<{ distance: number; zoom: number } | null>(null);
   const [natural, setNatural] = useState({ w: 1280, h: 720 });
   const [zoom, setZoom] = useState(1);
@@ -50,6 +51,7 @@ export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid,
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [selected, setSelected] = useState<Box | null>(null);
   const [draft, setDraft] = useState<Box | null>(null);
+  const [imageError, setImageError] = useState(false);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [objectLabel, setObjectLabel] = useState("");
   const [catalogId, setCatalogId] = useState("");
@@ -146,6 +148,11 @@ export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid,
     if (selected) drawBox(selected, "#3b82f6", 3);
   }, [boxes, draft, selected, natural, zoom, pan]);
 
+  const setDraftBox = (box: Box | null) => {
+    draftRef.current = box;
+    setDraft(box);
+  };
+
   const toNormalized = (clientX: number, clientY: number): { x: number; y: number } | null => {
     const stage = stageRef.current;
     if (!stage) return null;
@@ -189,7 +196,7 @@ export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid,
       return;
     }
     draftStart.current = p;
-    setDraft([p.x, p.y, p.x, p.y]);
+    setDraftBox([p.x, p.y, p.x, p.y]);
     setSelected(null);
     e.currentTarget.setPointerCapture(e.pointerId);
     longPress.current = window.setTimeout(() => {
@@ -214,7 +221,7 @@ export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid,
     const p = toNormalized(e.clientX, e.clientY);
     if (!p) return;
     const s = draftStart.current;
-    setDraft([Math.min(s.x, p.x), Math.min(s.y, p.y), Math.max(s.x, p.x), Math.max(s.y, p.y)]);
+    setDraftBox([Math.min(s.x, p.x), Math.min(s.y, p.y), Math.max(s.x, p.x), Math.max(s.y, p.y)]);
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -228,8 +235,8 @@ export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid,
     }
     if (!draftStart.current) return;
     draftStart.current = null;
-    const box = draft;
-    setDraft(null);
+    const box = draftRef.current ?? draft;
+    setDraftBox(null);
     if (box && box[2] - box[0] > 0.01 && box[3] - box[1] > 0.01) {
       setSelected(box);
       setMenuAt(null);
@@ -390,7 +397,11 @@ export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid,
             alt="Live"
             className="h-full w-full object-contain select-none"
             draggable={false}
-            onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+            onLoad={(e) => {
+              setImageError(false);
+              setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight });
+            }}
+            onError={() => setImageError(true)}
           />
           <canvas
             ref={canvasRef}
@@ -408,10 +419,12 @@ export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid,
             live · нажмите «Пауза» для разметки
           </div>
         ) : null}
-        {noFrames ? (
+        {noFrames || imageError ? (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/60 px-4 text-center text-sm text-white/80">
-            <span className="font-medium">Нет кадров от камеры</span>
-            <span className="text-xs text-white/60">проверьте поток go2rtc / Wi-Fi камеры</span>
+            <span className="font-medium">{imageError ? "Кадр недоступен" : "Нет кадров от камеры"}</span>
+            <span className="text-xs text-white/60">
+              {imageError ? "нажмите «К live» или повторите паузу" : "проверьте поток go2rtc / Wi-Fi камеры"}
+            </span>
           </div>
         ) : null}
         <div className="absolute bottom-2 right-2 flex gap-1">
@@ -420,6 +433,21 @@ export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid,
           <Button size="sm" variant="secondary" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>Fit</Button>
           <Button size="sm" variant={panMode ? "primary" : "secondary"} onClick={() => setPanMode((v) => !v)}>
             Рука
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={async () => {
+              try {
+                await api.focusSource(sourceId);
+                toast.success("Full-профиль включён");
+              } catch (err) {
+                toast.error((err as Error).message);
+              }
+            }}
+            title="Включить полный MediaPipe-профиль для этой камеры"
+          >
+            Full
           </Button>
         </div>
       </div>

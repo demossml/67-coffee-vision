@@ -11,6 +11,7 @@
 - Live больше не прыгает между камерами после первичного выбора; MJPEG переподключается по `reconnect=N`; memory-restart пишет RSS в лог.
 - RSS воркера теперь текущий, а не пик `ru_maxrss`; три битых кадра подряд перезапускают воркер; при смене камеры сбрасывается пауза/fid.
 - Профили камер: full только у выбранной (`/sources/:id/focus`), остальные lite (640×360, 8 fps, без hands/objects); RSS lite-воркера ~150-220 МБ вместо 1.5+ ГБ.
+- Pause берёт `latest_fid` из ring, а не из seq; bbox-draft хранится в ref; при ошибке кадра показывается «Кадр недоступен», а не чёрный экран.
 - Live-аннотации: `live_object_annotations`, `live_action_annotations`, `dataset_live_items` (026).
 - API live-аннотаций и `/datasets/:id/live-export`.
 - Capture from/to + server pin + annotation_ids; `/buffer/meta/:fid`.
