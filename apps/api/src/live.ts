@@ -33,6 +33,10 @@ interface WorkerMetrics {
   tracks?: number;
   error?: string | null;
   hands_error?: string;
+  hands?: string;
+  hands_delegate?: string;
+  objects?: string;
+  objects_model?: string;
   objects_error?: string;
   model_switched?: string;
 }
@@ -174,8 +178,8 @@ export class LiveBridge {
       MIN_PRESENCE: String(effective.minPresence),
       MIN_TRACKING: String(effective.minTracking),
       NUM_HANDS: String(effective.numHands),
-      HANDS_ENABLED: this.profile === "full" && effective.handsEnabled ? "1" : "0",
-      HAND_OVERLAY: this.profile === "full" && effective.handOverlay ? "1" : "0",
+      HANDS_ENABLED: effective.handsEnabled ? "1" : "0",
+      HAND_OVERLAY: effective.handOverlay ? "1" : "0",
       HAND_MIN_DETECTION_CONFIDENCE: String(effective.handMinDetection),
       HAND_MIN_PRESENCE_CONFIDENCE: String(effective.handMinPresence),
       HAND_MIN_TRACKING_CONFIDENCE: String(effective.handMinTracking),
@@ -411,8 +415,6 @@ export class LiveBridge {
       processHeight: 360,
       numPoses: 1,
       numHands: 1,
-      handsEnabled: false,
-      handOverlay: false,
       objectsEnabled: false,
       objectEveryN: Math.max(s.objectEveryN, 10),
     };
@@ -635,6 +637,16 @@ export class LiveBridge {
           }
           if (meta.error) {
             this.log("error", "worker_error", String(meta.error), { error: meta.error });
+          }
+          if (meta.hands === "loaded") {
+            this.log("info", "hands_loaded", "Hand Landmarker загружен", {
+              delegate: meta.hands_delegate,
+            });
+          }
+          if (meta.objects === "loaded") {
+            this.log("info", "objects_loaded", "Object Detector загружен", {
+              model: meta.objects_model,
+            });
           }
           if (meta.hands_error) {
             this.log("error", "hands_error", String(meta.hands_error));
