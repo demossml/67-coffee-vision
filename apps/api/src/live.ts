@@ -343,6 +343,10 @@ export class LiveBridge {
       }
       if (shouldRestartForMemory(Number(this.metrics.rss_mb ?? 0), this.config.maxWorkerRssMb)) {
         this.metrics.error = `Воркер превысил лимит памяти ${this.config.maxWorkerRssMb} МБ — перезапуск`;
+        this.log("warn", "worker_memory", `RSS ${this.metrics.rss_mb} МБ > ${this.config.maxWorkerRssMb} МБ`, {
+          rss_mb: this.metrics.rss_mb,
+          limit_mb: this.config.maxWorkerRssMb,
+        });
         this.restart("memory");
       }
     }, WATCHDOG_INTERVAL_MS);
@@ -589,7 +593,7 @@ export class LiveBridge {
               meta.status === "connected" ? "info" : "warn",
               "status",
               meta.status,
-              { status: meta.status, src_fps: meta.src_fps, proc_fps: meta.proc_fps },
+              { status: meta.status, src_fps: meta.src_fps, proc_fps: meta.proc_fps, rss_mb: meta.rss_mb },
             );
             this.lastLoggedStatus = meta.status;
           }

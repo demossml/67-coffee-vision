@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { Badge, Button, Card, ErrorBox, Metric, PageHeader } from "@/components/ui";
 import LiveStage from "@/components/LiveStage";
@@ -9,19 +9,22 @@ export default function Live() {
   const [selected, setSelected] = useState(1);
   const sources = useQuery({ queryKey: ["sources"], queryFn: api.sources, refetchInterval: 2000 });
   const system = useQuery({ queryKey: ["system"], queryFn: api.system, refetchInterval: 1500 });
+  const sourceInitialized = useRef(false);
 
   useEffect(() => {
     const enabled = (sources.data ?? []).filter((source) => source.enabled);
     if (enabled.length === 0) return;
-    const current = enabled.find((source) => source.id === selected);
-    const healthy = enabled.find(
-      (source) => source.status === "connected" && source.frame_age_ms != null && source.frame_age_ms < 5_000,
-    );
-    if (healthy && (!current || current.status !== "connected")) {
-      setSelected(healthy.id);
+    if (!sourceInitialized.current) {
+      // Один раз выбираем живой источник. Дальше не прыгаем между камерами:
+      // пользователь сам решает, какую смотреть.
+      const healthy = enabled.find(
+        (source) => source.status === "connected" && source.frame_age_ms != null && source.frame_age_ms < 5_000,
+      );
+      setSelected(healthy?.id ?? enabled[0].id);
+      sourceInitialized.current = true;
       return;
     }
-    if (!current) setSelected(enabled[0].id);
+    if (!enabled.some((source) => source.id === selected)) setSelected(enabled[0].id);
   }, [sources.data, selected]);
 
   const start = useMutation({
@@ -83,7 +86,8 @@ export default function Live() {
     });
   }, [runtime.data]);
 
-  const streamSrc = api.streamUrl(selected);
+  const currentSource = (sources.data ?? []).find((source) => source.id === selected);
+  const streamSrc = `${api.streamUrl(selected)}?reconnect=${currentSource?.reconnect_count ?? 0}`;
   const liveInfo = useQuery({
     queryKey: ["live-info", selected],
     queryFn: () => api.liveInfo(selected),
