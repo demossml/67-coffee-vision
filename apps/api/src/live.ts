@@ -122,6 +122,7 @@ export class LiveBridge {
     private readonly cameraId: number = 1,
     private readonly deps: LiveDeps = {},
     ringMaxMb?: number,
+    private profile: "full" | "lite" = "full",
   ) {
     this.ring = new RingBuffer(
       config.ringSeconds * 1000,
@@ -162,26 +163,27 @@ export class LiveBridge {
     this.lastFrameAt = null;
     this.lastFrameLogAt = 0;
     this.log("info", "worker_start", "Запуск воркера камеры");
+    const effective = this.effectiveSettings();
     const env = {
       ...process.env,
       CAMERA_URLS: JSON.stringify(this.config.cameraUrls),
       CAMERA_ID: String(this.cameraId),
       MODEL_PATH: resolve(REPO_ROOT, this.config.modelPath),
-      NUM_POSES: String(this.config.settings.numPoses),
-      MIN_DETECTION: String(this.config.settings.minDetection),
-      MIN_PRESENCE: String(this.config.settings.minPresence),
-      MIN_TRACKING: String(this.config.settings.minTracking),
-      NUM_HANDS: String(this.config.settings.numHands),
-      HANDS_ENABLED: this.config.settings.handsEnabled ? "1" : "0",
-      HAND_OVERLAY: this.config.settings.handOverlay ? "1" : "0",
-      HAND_MIN_DETECTION_CONFIDENCE: String(this.config.settings.handMinDetection),
-      HAND_MIN_PRESENCE_CONFIDENCE: String(this.config.settings.handMinPresence),
-      HAND_MIN_TRACKING_CONFIDENCE: String(this.config.settings.handMinTracking),
-      OBJECTS_ENABLED: this.config.settings.objectsEnabled ? "1" : "0",
+      NUM_POSES: String(effective.numPoses),
+      MIN_DETECTION: String(effective.minDetection),
+      MIN_PRESENCE: String(effective.minPresence),
+      MIN_TRACKING: String(effective.minTracking),
+      NUM_HANDS: String(effective.numHands),
+      HANDS_ENABLED: this.profile === "full" && effective.handsEnabled ? "1" : "0",
+      HAND_OVERLAY: this.profile === "full" && effective.handOverlay ? "1" : "0",
+      HAND_MIN_DETECTION_CONFIDENCE: String(effective.handMinDetection),
+      HAND_MIN_PRESENCE_CONFIDENCE: String(effective.handMinPresence),
+      HAND_MIN_TRACKING_CONFIDENCE: String(effective.handMinTracking),
+      OBJECTS_ENABLED: this.profile === "full" && effective.objectsEnabled ? "1" : "0",
       OBJECT_MODEL_PATH: process.env.OBJECT_MODEL_PATH ?? resolve(REPO_ROOT, "models/efficientdet_lite0.tflite"),
-      OBJECT_MIN_SCORE: String(this.config.settings.objectMinScore),
-      OBJECT_EVERY_N: String(this.config.settings.objectEveryN),
-      MP_DELEGATE: this.config.settings.delegate,
+      OBJECT_MIN_SCORE: String(effective.objectMinScore),
+      OBJECT_EVERY_N: String(effective.objectEveryN),
+      MP_DELEGATE: effective.delegate,
       ...this.workerEnv(),
     };
     const child = spawn(pythonBin(), [toolPath("stream_worker.py")], {
@@ -399,8 +401,33 @@ export class LiveBridge {
   }
 
   /** Сообщение воркеру (stdin) — ключи в нижнем регистре, как в Commands.apply. */
-  private settingsMessage(): Record<string, unknown> {
+  private effectiveSettings() {
     const s = this.config.settings;
+    if (this.profile === "full") return s;
+    return {
+      ...s,
+      analysisFps: Math.min(s.analysisFps, 8),
+      processWidth: 640,
+      processHeight: 360,
+      numPoses: 1,
+      numHands: 1,
+      handsEnabled: false,
+      handOverlay: false,
+      objectsEnabled: false,
+      objectEveryN: Math.max(s.objectEveryN, 10),
+    };
+  }
+
+  setProfile(profile: "full" | "lite"): void {
+    if (this.profile === profile) return;
+    this.profile = profile;
+    this.log("info", "profile", `Профиль камеры: ${profile}`);
+    this.applySettings();
+    if (this.isRunning()) this.restart("profile");
+  }
+
+  private settingsMessage(): Record<string, unknown> {
+    const s = this.effectiveSettings();
     return {
       analysis_fps: s.analysisFps,
       process_width: s.processWidth,
@@ -646,7 +673,13 @@ export class WorkerPool {
         this.config.ringTotalMb,
         Object.keys(this.config.cameraUrls).length,
       );
-      bridge = new LiveBridge(this.config, id, this.deps, perCamera);
+      bridge = new LiveBridge(
+        this.config,
+        id,
+        this.deps,
+        perCamera,
+        id === this.primaryId ? "full" : "lite",
+      );
       this.bridges.set(id, bridge);
     }
     return bridge;
@@ -656,6 +689,15 @@ export class WorkerPool {
     this.primaryId = id;
     const bridge = this.bridge(id);
     bridge.start();
+  }
+
+  /** Полный MediaPipe-профиль только у выбранной камеры, остальные - lite. */
+  focus(id: number): void {
+    this.primaryId = id;
+    this.bridge(id).setProfile("full");
+    for (const [bridgeId, bridge] of this.bridges) {
+      if (bridgeId !== id) bridge.setProfile("lite");
+    }
   }
 
   stop(id?: number): void {

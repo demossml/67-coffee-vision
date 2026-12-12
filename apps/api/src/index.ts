@@ -236,6 +236,7 @@ if (enabledSources.length === 0) {
   for (const source of enabledSources) live.start(source.id);
   // Все камеры работают; primary оставляем первую включённую для /system.
   live.switchCamera(enabledSources[0].id);
+  live.focus(enabledSources[0].id);
 }
 audio.start();
 

@@ -536,6 +536,13 @@ export function createV1(ctx: ApiContext): Hono {
     return c.json({ ok: true });
   });
 
+  v1.post("/sources/:id/focus", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    live.focus(id);
+    return c.json({ ok: true, source_id: id, profile: "full" });
+  });
+
   v1.post("/sources/:id/restart", (c) => {
     const id = Number(c.req.param("id"));
     if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);

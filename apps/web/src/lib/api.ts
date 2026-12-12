@@ -476,6 +476,8 @@ export const api = {
   sources: () => req<Source[]>("/api/v1/sources"),
   startSource: (id: number) =>
     req<{ ok: boolean }>(`/api/v1/sources/${id}/start`, { method: "POST" }),
+  focusSource: (id: number) =>
+    req<{ ok: boolean; source_id: number; profile: string }>(`/api/v1/sources/${id}/focus`, { method: "POST" }),
   stopSource: (id: number) =>
     req<{ ok: boolean }>(`/api/v1/sources/${id}/stop`, { method: "POST" }),
   restartSource: (id: number) =>
