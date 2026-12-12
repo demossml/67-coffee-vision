@@ -15,7 +15,7 @@ export default function Live() {
     if (enabled.length === 0) return;
     const current = enabled.find((source) => source.id === selected);
     const healthy = enabled.find(
-      (source) => source.status === "connected" && source.frame_age_ms != null,
+      (source) => source.status === "connected" && source.frame_age_ms != null && source.frame_age_ms < 5_000,
     );
     if (healthy && (!current || current.status !== "connected")) {
       setSelected(healthy.id);

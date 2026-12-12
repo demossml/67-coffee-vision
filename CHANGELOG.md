@@ -7,6 +7,7 @@
 - `prepare_object_dataset.py`: COCO/YOLO из live-export.
 - Pinch zoom, keyboard shortcuts, audit live-annotations/to-dataset.
 - `LiveStage` для Mac и телефона: пауза, zoom/pan/fit, bbox, контекстное меню/long-press, in/out, клип, действие, live-датасет.
+- Live отбрасывает битые JPEG и пишет `invalid_frame`; авто-выбор камеры требует свежий кадр (<5 с), а не только `connected`.
 - Live-аннотации: `live_object_annotations`, `live_action_annotations`, `dataset_live_items` (026).
 - API live-аннотаций и `/datasets/:id/live-export`.
 - Capture from/to + server pin + annotation_ids; `/buffer/meta/:fid`.

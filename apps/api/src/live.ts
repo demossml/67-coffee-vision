@@ -110,6 +110,7 @@ export class LiveBridge {
   private zonesFetchedAt = 0;
   private lastLoggedStatus = "";
   private lastFrameLogAt = 0;
+  private lastInvalidFrameLogAt = 0;
 
   private readonly zoneInside = new Set<string>();
   private readonly zoneEnter = new Map<string, number>();
@@ -443,6 +444,25 @@ export class LiveBridge {
 
   private handlePayload(payload: Buffer): void {
     const parsed = this.parsePayload(payload);
+    const clean = parsed.clean;
+    const isJpeg =
+      clean.length > 4 &&
+      clean[0] === 0xff &&
+      clean[1] === 0xd8 &&
+      clean[clean.length - 2] === 0xff &&
+      clean[clean.length - 1] === 0xd9;
+    if (!isJpeg) {
+      const now = Date.now();
+      this.metrics.error = "Поток отдал не JPEG-кадр";
+      if (now - this.lastInvalidFrameLogAt > 5_000) {
+        this.log("error", "invalid_frame", `Некорректный JPEG: len=${clean.length}`, {
+          head: clean.subarray(0, 16).toString("hex"),
+          header: Boolean(parsed.header),
+        });
+        this.lastInvalidFrameLogAt = now;
+      }
+      return;
+    }
     this.latest = parsed.jpeg;
     const frameFid = parsed.header?.fid ?? this.seq + 1;
     const wallMs = parsed.header?.wall_ms ?? Date.now();
