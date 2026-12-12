@@ -218,8 +218,14 @@ audio = new AudioBridge(config, {
 });
 const app = createApp({ config, db, blob, live, jobs, audio });
 
-const primarySource = listSources(db).find((source) => Boolean(source.enabled))?.id ?? 1;
-live.start(primarySource);
+const enabledSources = listSources(db).filter((source) => Boolean(source.enabled));
+if (enabledSources.length === 0) {
+  live.start(1);
+} else {
+  for (const source of enabledSources) live.start(source.id);
+  // Все камеры работают; primary оставляем первую включённую для /system.
+  live.switchCamera(enabledSources[0].id);
+}
 audio.start();
 
 const server = serve(
