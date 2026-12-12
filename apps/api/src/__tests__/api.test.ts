@@ -22,7 +22,7 @@ function makeApp() {
   const live = new WorkerPool(config);
   const jobs = new JobRunner(db, {});
   const app = createApp({ config, db, blob, live, jobs });
-  return { app, db, config };
+  return { app, db, config, live };
 }
 
 describe("API smoke", () => {
@@ -200,6 +200,69 @@ describe("API smoke", () => {
     expect(event.status).toBe(201);
     const row = (await event.json()) as { catalog_id: string | null };
     expect(row.catalog_id).toBe(asset.id);
+  });
+
+  it("live bbox и действие сохраняются и уходят в датасет", async () => {
+    const { app, db, live } = makeApp();
+    live.bridge(1).ring.push({
+      fid: 10,
+      ts_ms: 1000,
+      wall_ms: 1_000_000,
+      jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+      meta: null,
+    });
+    const object = await app.request("/api/v1/sources/1/live-annotations/objects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fid: 10,
+        bbox: [0.1, 0.2, 0.3, 0.4],
+        class_id: "cup",
+        note: "test",
+      }),
+    });
+    expect(object.status).toBe(201);
+    const objectRow = (await object.json()) as { id: string; bbox: number[]; frame_key: string };
+    expect(objectRow.bbox).toEqual([0.1, 0.2, 0.3, 0.4]);
+    expect(objectRow.frame_key).toContain("live/frames/");
+
+    const action = await app.request("/api/v1/sources/1/live-annotations/actions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        start_wall_ms: 1_000_000,
+        end_wall_ms: 1_001_000,
+        start_fid: 10,
+        end_fid: 10,
+        action_class_id: "phone",
+      }),
+    });
+    expect(action.status).toBe(201);
+    const actionRow = (await action.json()) as { id: string };
+
+    const dataset = db.insertDataset({ name: "live" });
+    const toDataset = await app.request(`/api/v1/live-annotations/object/${objectRow.id}/to-dataset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dataset_id: dataset.id }),
+    });
+    expect(toDataset.status).toBe(201);
+    const items = (await (await app.request(`/api/v1/datasets/${dataset.id}/live-items`)).json()) as {
+      total: number;
+    };
+    expect(items.total).toBe(1);
+    const exportData = (await (await app.request(`/api/v1/datasets/${dataset.id}/live-export`)).json()) as {
+      stats: { images: number; annotations: number };
+    };
+    expect(exportData.stats.images).toBe(1);
+    expect(exportData.stats.annotations).toBe(1);
+
+    const loaded = (await (await app.request("/api/v1/sources/1/live-annotations")).json()) as {
+      objects: Array<{ id: string }>;
+      actions: Array<{ id: string }>;
+    };
+    expect(loaded.objects.some((row) => row.id === objectRow.id)).toBe(true);
+    expect(loaded.actions.some((row) => row.id === actionRow.id)).toBe(true);
   });
 
   it("аудио-маршруты работают без воркера и отдают транскрипт", async () => {

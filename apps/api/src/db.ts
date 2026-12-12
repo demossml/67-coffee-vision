@@ -594,6 +594,159 @@ export class Db {
     );
   }
 
+  insertLiveObject(row: Row): Row {
+    const id = String(row.id ?? newId("loa_"));
+    this.run(
+      `INSERT INTO live_object_annotations
+       (id, site_id, camera_id, fid, wall_ms, ts_ms, bbox_json, class_id, catalog_id,
+        track_id, note, source, status, version, supersedes_id, frame_key, capture_id,
+        created_by, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      row.site_id ?? "main",
+      row.camera_id,
+      row.fid,
+      row.wall_ms,
+      row.ts_ms ?? null,
+      JSON.stringify(row.bbox),
+      row.class_id,
+      row.catalog_id ?? null,
+      row.track_id ?? null,
+      row.note ?? null,
+      row.source ?? "human",
+      row.status ?? "confirmed",
+      Number(row.version ?? 1),
+      row.supersedes_id ?? null,
+      row.frame_key ?? null,
+      row.capture_id ?? null,
+      row.created_by ?? null,
+      nowIso(),
+    );
+    return this.one("SELECT * FROM live_object_annotations WHERE id=?", id)!;
+  }
+
+  listLiveObjects(options: { cameraId?: number; fromMs?: number; toMs?: number; limit?: number } = {}): Row[] {
+    const limit = Math.min(1000, Math.max(1, options.limit ?? 500));
+    if (options.cameraId !== undefined) {
+      return this.rows(
+        `SELECT * FROM live_object_annotations WHERE camera_id=? AND wall_ms>=? AND wall_ms<=?
+         ORDER BY wall_ms DESC LIMIT ?`,
+        options.cameraId,
+        options.fromMs ?? 0,
+        options.toMs ?? Number.MAX_SAFE_INTEGER,
+        limit,
+      );
+    }
+    return this.rows("SELECT * FROM live_object_annotations ORDER BY wall_ms DESC LIMIT ?", limit);
+  }
+
+  getLiveObject(id: string): Row | undefined {
+    return this.one("SELECT * FROM live_object_annotations WHERE id=?", id);
+  }
+
+  updateLiveObject(id: string, fields: Row): Row | undefined {
+    const allowed = ["bbox_json", "class_id", "catalog_id", "track_id", "note", "status", "capture_id"];
+    const keys = Object.keys(fields).filter((key) => allowed.includes(key));
+    if (keys.length === 0) return this.getLiveObject(id);
+    this.run(
+      `UPDATE live_object_annotations SET ${keys.map((key) => `${key}=?`).join(", ")},
+       version=version+1 WHERE id=?`,
+      ...keys.map((key) => fields[key]),
+      id,
+    );
+    return this.getLiveObject(id);
+  }
+
+  insertLiveAction(row: Row): Row {
+    const id = String(row.id ?? newId("laa_"));
+    this.run(
+      `INSERT INTO live_action_annotations
+       (id, site_id, camera_id, start_wall_ms, end_wall_ms, start_fid, end_fid,
+        action_class_id, track_id, object_annotation_id, note, source, status,
+        version, supersedes_id, capture_id, created_by, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      row.site_id ?? "main",
+      row.camera_id,
+      row.start_wall_ms,
+      row.end_wall_ms,
+      row.start_fid ?? null,
+      row.end_fid ?? null,
+      row.action_class_id,
+      row.track_id ?? null,
+      row.object_annotation_id ?? null,
+      row.note ?? null,
+      row.source ?? "human",
+      row.status ?? "confirmed",
+      Number(row.version ?? 1),
+      row.supersedes_id ?? null,
+      row.capture_id ?? null,
+      row.created_by ?? null,
+      nowIso(),
+    );
+    return this.one("SELECT * FROM live_action_annotations WHERE id=?", id)!;
+  }
+
+  listLiveActions(options: { cameraId?: number; fromMs?: number; toMs?: number; limit?: number } = {}): Row[] {
+    const limit = Math.min(1000, Math.max(1, options.limit ?? 500));
+    if (options.cameraId !== undefined) {
+      return this.rows(
+        `SELECT * FROM live_action_annotations WHERE camera_id=? AND start_wall_ms>=? AND start_wall_ms<=?
+         ORDER BY start_wall_ms DESC LIMIT ?`,
+        options.cameraId,
+        options.fromMs ?? 0,
+        options.toMs ?? Number.MAX_SAFE_INTEGER,
+        limit,
+      );
+    }
+    return this.rows("SELECT * FROM live_action_annotations ORDER BY start_wall_ms DESC LIMIT ?", limit);
+  }
+
+  getLiveAction(id: string): Row | undefined {
+    return this.one("SELECT * FROM live_action_annotations WHERE id=?", id);
+  }
+
+  updateLiveAction(id: string, fields: Row): Row | undefined {
+    const allowed = ["action_class_id", "track_id", "object_annotation_id", "note", "status", "capture_id"];
+    const keys = Object.keys(fields).filter((key) => allowed.includes(key));
+    if (keys.length === 0) return this.getLiveAction(id);
+    this.run(
+      `UPDATE live_action_annotations SET ${keys.map((key) => `${key}=?`).join(", ")},
+       version=version+1 WHERE id=?`,
+      ...keys.map((key) => fields[key]),
+      id,
+    );
+    return this.getLiveAction(id);
+  }
+
+  insertDatasetLiveItem(row: Row): Row {
+    this.run(
+      `INSERT INTO dataset_live_items (dataset_id, kind, annotation_id, split, frame_key, created_at)
+       VALUES (?,?,?,?,?,?)
+       ON CONFLICT(dataset_id, kind, annotation_id) DO UPDATE SET
+         split=excluded.split, frame_key=excluded.frame_key`,
+      row.dataset_id,
+      row.kind,
+      row.annotation_id,
+      row.split ?? "train",
+      row.frame_key ?? null,
+      nowIso(),
+    );
+    return this.one(
+      "SELECT * FROM dataset_live_items WHERE dataset_id=? AND kind=? AND annotation_id=?",
+      row.dataset_id,
+      row.kind,
+      row.annotation_id,
+    )!;
+  }
+
+  listDatasetLiveItems(datasetId: string): Row[] {
+    return this.rows(
+      "SELECT * FROM dataset_live_items WHERE dataset_id=? ORDER BY created_at DESC",
+      datasetId,
+    );
+  }
+
   insertActivity(row: Row): Row {
     const id = String(row.id ?? newId("act_"));
     this.run(

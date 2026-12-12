@@ -14,6 +14,7 @@ import { JobRunner } from "./jobs.js";
 import { EventGate } from "./eventgate.js";
 import { WorkerPool } from "./live.js";
 import { applySourcesToConfig, listSources, seedSources } from "./sources.js";
+import { isDeniedObjectLabel } from "./object_labels.js";
 import { REPO_ROOT } from "./python.js";
 
 // .env загружаем до Config: иначе CAMERA*_URL, PIN и MIRAGE_ENABLED игнорируются.
@@ -70,7 +71,8 @@ const live = new WorkerPool(config, {
         object_moved: "carried",
         object_placed: "placed",
       }[e.type];
-      if (objectType) {
+      const denied = isDeniedObjectLabel(e.label);
+      if (objectType && !denied) {
         db.insertObjectEvent({
           site_id: config.siteId,
           camera_id: cameraId,

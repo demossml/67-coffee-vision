@@ -355,6 +355,38 @@ export type DialogueRow = {
   created_at: string;
 };
 
+export type LiveObjectAnnotationRow = {
+  id: string;
+  camera_id: number;
+  fid: number;
+  wall_ms: number;
+  ts_ms?: number | null;
+  bbox: [number, number, number, number];
+  class_id: string;
+  catalog_id?: string | null;
+  track_id?: string | null;
+  note?: string | null;
+  status: string;
+  frame_key?: string | null;
+  capture_id?: string | null;
+  created_at: string;
+};
+
+export type LiveActionAnnotationRow = {
+  id: string;
+  camera_id: number;
+  start_wall_ms: number;
+  end_wall_ms: number;
+  start_fid?: number | null;
+  end_fid?: number | null;
+  action_class_id: string;
+  object_annotation_id?: string | null;
+  note?: string | null;
+  status: string;
+  capture_id?: string | null;
+  created_at: string;
+};
+
 export type CameraLogRow = {
   id: string;
   at: string;
@@ -711,12 +743,82 @@ export const api = {
   createMarker: (sourceId: number, body: { fid?: number; kind: string; note?: string }) =>
     req<{ id: string }>(`/api/v1/sources/${sourceId}/markers`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
   createCapture: (sourceId: number, seconds = 20) =>
     req<{ id: string; frame_count: number }>(`/api/v1/sources/${sourceId}/captures`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ seconds }),
+    }),
+  createCaptureRange: (
+    sourceId: number,
+    body: { from_fid?: number; to_fid?: number; from_ms?: number; to_ms?: number; annotation_ids?: string[] },
+  ) =>
+    req<{ id: string; frame_count: number; t0_ms: number; t1_ms: number }>(
+      `/api/v1/sources/${sourceId}/captures`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    ),
+  pinBuffer: (sourceId: number, fromMs: number, ttlMs = 600000) =>
+    req<{ ok: boolean; pinned_from: number; ttl_ms: number }>(
+      `/api/v1/sources/${sourceId}/buffer/pin`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ from_ms: fromMs, ttl_ms: ttlMs }),
+      },
+    ),
+  bufferMeta: (sourceId: number, fid: number) =>
+    req<{ fid: number; wall_ms: number; ts_ms: number; meta?: unknown }>(
+      `/api/v1/sources/${sourceId}/buffer/meta/${fid}`,
+    ),
+  createLiveObject: (
+    sourceId: number,
+    body: {
+      fid: number;
+      bbox: [number, number, number, number];
+      class_id: string;
+      catalog_id?: string | null;
+      track_id?: string | null;
+      note?: string | null;
+    },
+  ) =>
+    req<LiveObjectAnnotationRow>(`/api/v1/sources/${sourceId}/live-annotations/objects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  createLiveAction: (
+    sourceId: number,
+    body: {
+      start_wall_ms: number;
+      end_wall_ms: number;
+      start_fid?: number | null;
+      end_fid?: number | null;
+      action_class_id: string;
+      object_annotation_id?: string | null;
+      note?: string | null;
+    },
+  ) =>
+    req<LiveActionAnnotationRow>(`/api/v1/sources/${sourceId}/live-annotations/actions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  liveAnnotations: (sourceId: number, kind: "object" | "action" | "all" = "all") =>
+    req<{ objects: LiveObjectAnnotationRow[]; actions: LiveActionAnnotationRow[] }>(
+      `/api/v1/sources/${sourceId}/live-annotations?kind=${kind}`,
+    ),
+  liveToDataset: (kind: "object" | "action", id: string, datasetId: string, split = "train") =>
+    req<{ ok: boolean; item: unknown }>(`/api/v1/live-annotations/${kind}/${id}/to-dataset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dataset_id: datasetId, split }),
     }),
   snapshotUrl: (sourceId: number) => `${apiBase}/api/v1/sources/${sourceId}/snapshot`,
   saveZone: (body: {

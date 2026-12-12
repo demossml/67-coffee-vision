@@ -262,5 +262,112 @@ export const MarkerCreateSchema = z
   .strict();
 
 export const CaptureCreateSchema = z
-  .object({ seconds: z.number().min(1).max(120).optional() })
+  .object({
+    seconds: z.number().min(1).max(120).optional(),
+    from_ms: z.number().int().nonnegative().optional(),
+    to_ms: z.number().int().nonnegative().optional(),
+    from_fid: z.number().int().nonnegative().optional(),
+    to_fid: z.number().int().nonnegative().optional(),
+    annotation_ids: z.array(z.string().min(1)).max(100).optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const hasRange = value.from_ms !== undefined || value.to_ms !== undefined
+      || value.from_fid !== undefined || value.to_fid !== undefined;
+    if (hasRange && value.seconds !== undefined) {
+      ctx.addIssue({ code: "custom", message: "Укажите seconds или range, не оба" });
+    }
+    if (!hasRange && value.seconds === undefined) value.seconds = 20;
+    if (value.from_ms !== undefined && value.to_ms === undefined) {
+      ctx.addIssue({ code: "custom", message: "to_ms обязателен" });
+    }
+    if (value.to_ms !== undefined && value.from_ms === undefined) {
+      ctx.addIssue({ code: "custom", message: "from_ms обязателен" });
+    }
+    if (value.from_fid !== undefined && value.to_fid === undefined) {
+      ctx.addIssue({ code: "custom", message: "to_fid обязателен" });
+    }
+    if (value.to_fid !== undefined && value.from_fid === undefined) {
+      ctx.addIssue({ code: "custom", message: "from_fid обязателен" });
+    }
+    if (value.from_ms !== undefined && value.to_ms !== undefined && value.to_ms <= value.from_ms) {
+      ctx.addIssue({ code: "custom", message: "to_ms должен быть больше from_ms" });
+    }
+    if (value.from_fid !== undefined && value.to_fid !== undefined && value.to_fid <= value.from_fid) {
+      ctx.addIssue({ code: "custom", message: "to_fid должен быть больше from_fid" });
+    }
+  });
+
+export const LiveObjectCreateSchema = z
+  .object({
+    fid: z.number().int().nonnegative(),
+    wall_ms: z.number().int().nonnegative().optional(),
+    ts_ms: z.number().int().nonnegative().nullable().optional(),
+    bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+    class_id: z.string().min(1).max(160),
+    catalog_id: z.string().max(160).nullable().optional(),
+    track_id: z.string().max(160).nullable().optional(),
+    note: z.string().max(1000).nullable().optional(),
+    source: z.enum(["human", "model", "mirage"]).optional(),
+    status: statusEnum.optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const [x1, y1, x2, y2] = value.bbox;
+    if (![x1, y1, x2, y2].every((n) => n >= 0 && n <= 1)) {
+      ctx.addIssue({ code: "custom", message: "bbox должен быть normalized 0..1" });
+    }
+    if (x2 <= x1 || y2 <= y1) {
+      ctx.addIssue({ code: "custom", message: "bbox: x2>x1, y2>y1" });
+    }
+  });
+
+export const LiveActionCreateSchema = z
+  .object({
+    start_wall_ms: z.number().int().nonnegative(),
+    end_wall_ms: z.number().int().nonnegative(),
+    start_fid: z.number().int().nonnegative().nullable().optional(),
+    end_fid: z.number().int().nonnegative().nullable().optional(),
+    action_class_id: z.string().min(1).max(160),
+    track_id: z.string().max(160).nullable().optional(),
+    object_annotation_id: z.string().max(160).nullable().optional(),
+    note: z.string().max(1000).nullable().optional(),
+    capture_id: z.string().max(160).nullable().optional(),
+    status: statusEnum.optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.end_wall_ms < value.start_wall_ms) {
+      ctx.addIssue({ code: "custom", message: "end_wall_ms >= start_wall_ms" });
+    }
+  });
+
+export const LiveObjectPatchSchema = z
+  .object({
+    bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+    class_id: z.string().min(1).max(160).optional(),
+    catalog_id: z.string().max(160).nullable().optional(),
+    track_id: z.string().max(160).nullable().optional(),
+    note: z.string().max(1000).nullable().optional(),
+    status: statusEnum.optional(),
+    capture_id: z.string().max(160).nullable().optional(),
+  })
+  .strict();
+
+export const LiveActionPatchSchema = z
+  .object({
+    action_class_id: z.string().min(1).max(160).optional(),
+    track_id: z.string().max(160).nullable().optional(),
+    object_annotation_id: z.string().max(160).nullable().optional(),
+    note: z.string().max(1000).nullable().optional(),
+    status: statusEnum.optional(),
+    capture_id: z.string().max(160).nullable().optional(),
+  })
+  .strict();
+
+export const LiveToDatasetSchema = z
+  .object({
+    dataset_id: z.string().min(1),
+    split: z.enum(["train", "val"]).optional(),
+  })
   .strict();

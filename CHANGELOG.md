@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — интерактивный Live
+
+### Добавлено
+- `LiveStage` для Mac и телефона: пауза, zoom/pan/fit, bbox, контекстное меню/long-press, in/out, клип, действие, live-датасет.
+- Live-аннотации: `live_object_annotations`, `live_action_annotations`, `dataset_live_items` (026).
+- API live-аннотаций и `/datasets/:id/live-export`.
+- Capture from/to + server pin + annotation_ids; `/buffer/meta/:fid`.
+
+### Исправлено
+- Auto object_events игнорируют person/мебель/TV.
+
+### Проверено
+- `npm test` — 116/116; `pytest` — 19/19; `npm run build` — 3/3.
+
 ## Unreleased — hardening по результатам аудита
 
 ### Исправлено

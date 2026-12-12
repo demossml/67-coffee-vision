@@ -21,6 +21,11 @@ import {
   ExperimentCreateSchema,
   CaptureCreateSchema,
   MarkerCreateSchema,
+  LiveActionCreateSchema,
+  LiveActionPatchSchema,
+  LiveObjectCreateSchema,
+  LiveObjectPatchSchema,
+  LiveToDatasetSchema,
   ModelRegisterSchema,
   ObjectAnnotationCreateSchema,
   ProjectCreateSchema,
@@ -50,6 +55,7 @@ import { parseReceipts } from "./pos_import.js";
 import { classCoverage, splitByVideo } from "./datasets.js";
 import { expiredRows } from "./retention.js";
 import { mjpegResponse } from "./mjpeg.js";
+import type { RingFrame } from "./ringbuffer.js";
 import { MirageService } from "./mirage.js";
 import { suggestMatch } from "./reconcile.js";
 import { summarizeReconciliation } from "./reports.js";
@@ -910,6 +916,20 @@ export function createV1(ctx: ApiContext): Hono {
     });
   });
 
+  v1.get("/sources/:id/buffer/meta/:fid", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const fid = Number(c.req.param("fid"));
+    const frame = live.bridge(id).ring.get(fid);
+    if (!frame) throw new ApiError(404, "Кадр уже вытеснен из буфера");
+    return c.json({
+      fid: frame.fid,
+      wall_ms: frame.wall_ms,
+      ts_ms: frame.ts_ms,
+      meta: frame.meta,
+    });
+  });
+
   v1.get("/sources/:id/buffer/frame/:fid", (c) => {
     const id = Number(c.req.param("id"));
     const frame = live.bridge(id).ringFrame(Number(c.req.param("fid")));
@@ -972,6 +992,158 @@ export function createV1(ctx: ApiContext): Hono {
     return c.json({ ok: true, pinned_from: from, ttl_ms: ttl, buffer: live.bridge(id).ring.stats(), running: status.running });
   });
 
+  // ---------- interactive live annotations ----------
+  v1.post("/sources/:id/live-annotations/objects", jsonBody(LiveObjectCreateSchema), (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const body = c.req.valid("json");
+    const frame = live.bridge(id).ring.get(body.fid);
+    if (!frame) throw new ApiError(410, "Кадр уже вытеснен из буфера");
+    const annotationId = newId("loa_");
+    const frameKey = `live/frames/${annotationId}.jpg`;
+    blob.putBytes(frameKey, frame.jpeg);
+    const created = db.insertLiveObject({
+      id: annotationId,
+      camera_id: id,
+      fid: body.fid,
+      wall_ms: body.wall_ms ?? frame.wall_ms,
+      ts_ms: body.ts_ms ?? frame.ts_ms,
+      bbox: body.bbox,
+      class_id: body.class_id,
+      catalog_id: body.catalog_id ?? null,
+      track_id: body.track_id ?? null,
+      note: body.note ?? null,
+      source: body.source ?? "human",
+      status: body.status ?? "confirmed",
+      frame_key: frameKey,
+    });
+    return c.json({ ...created, bbox: JSON.parse(String(created.bbox_json)) }, 201);
+  });
+
+  v1.get("/sources/:id/live-annotations", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const kind = c.req.query("kind") ?? "all";
+    const fromMs = c.req.query("from_ms") ? Number(c.req.query("from_ms")) : undefined;
+    const toMs = c.req.query("to_ms") ? Number(c.req.query("to_ms")) : undefined;
+    const objects = kind === "action"
+      ? []
+      : db.listLiveObjects({ cameraId: id, fromMs, toMs });
+    const actions = kind === "object"
+      ? []
+      : db.listLiveActions({ cameraId: id, fromMs, toMs });
+    return c.json({
+      objects: objects.map((row) => ({ ...row, bbox: JSON.parse(String(row.bbox_json)) })),
+      actions,
+    });
+  });
+
+  v1.post("/sources/:id/live-annotations/actions", jsonBody(LiveActionCreateSchema), (c) => {
+    const id = Number(c.req.param("id"));
+    if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
+    const body = c.req.valid("json");
+    return c.json(
+      db.insertLiveAction({
+        camera_id: id,
+        start_wall_ms: body.start_wall_ms,
+        end_wall_ms: body.end_wall_ms,
+        start_fid: body.start_fid ?? null,
+        end_fid: body.end_fid ?? null,
+        action_class_id: body.action_class_id,
+        track_id: body.track_id ?? null,
+        object_annotation_id: body.object_annotation_id ?? null,
+        note: body.note ?? null,
+        capture_id: body.capture_id ?? null,
+        status: body.status ?? "confirmed",
+      }),
+      201,
+    );
+  });
+
+  v1.patch("/live-annotations/objects/:id", jsonBody(LiveObjectPatchSchema), (c) => {
+    const body = c.req.valid("json");
+    const fields: Row = { ...body };
+    if (body.bbox) fields.bbox_json = JSON.stringify(body.bbox);
+    delete fields.bbox;
+    const row = db.updateLiveObject(c.req.param("id"), fields);
+    if (!row) throw new ApiError(404, "Live-аннотация не найдена");
+    return c.json(row);
+  });
+
+  v1.patch("/live-annotations/actions/:id", jsonBody(LiveActionPatchSchema), (c) => {
+    const row = db.updateLiveAction(c.req.param("id"), { ...c.req.valid("json") });
+    if (!row) throw new ApiError(404, "Live-действие не найдено");
+    return c.json(row);
+  });
+
+  v1.post("/live-annotations/:kind/:id/to-dataset", jsonBody(LiveToDatasetSchema), (c) => {
+    const kind = c.req.param("kind");
+    if (kind !== "object" && kind !== "action") throw new ApiError(400, "kind: object|action");
+    const body = c.req.valid("json");
+    const dataset = db.getDataset(body.dataset_id);
+    if (!dataset) throw new ApiError(404, "Датасет не найден");
+    const row = kind === "object"
+      ? db.getLiveObject(c.req.param("id"))
+      : db.getLiveAction(c.req.param("id"));
+    if (!row) throw new ApiError(404, "Live-аннотация не найдена");
+    const item = db.insertDatasetLiveItem({
+      dataset_id: body.dataset_id,
+      kind,
+      annotation_id: row.id,
+      split: body.split ?? "train",
+      frame_key: row.frame_key ?? null,
+    });
+    return c.json({ ok: true, item }, 201);
+  });
+
+  v1.get("/datasets/:id/live-export", (c) => {
+    const dataset = db.getDataset(c.req.param("id"));
+    if (!dataset) throw new ApiError(404, "Датасет не найден");
+    const items = db.listDatasetLiveItems(String(dataset.id));
+    const images: Row[] = [];
+    const annotations: Row[] = [];
+    const actions: Row[] = [];
+    for (const item of items) {
+      if (item.kind === "object") {
+        const row = db.getLiveObject(String(item.annotation_id));
+        if (!row) continue;
+        images.push({
+          id: row.id,
+          camera_id: row.camera_id,
+          fid: row.fid,
+          wall_ms: row.wall_ms,
+          frame_key: row.frame_key,
+          width: config.settings.processWidth,
+          height: config.settings.processHeight,
+        });
+        annotations.push({
+          id: row.id,
+          image_id: row.id,
+          category_id: row.class_id,
+          bbox: JSON.parse(String(row.bbox_json)),
+          status: row.status,
+        });
+      } else {
+        const row = db.getLiveAction(String(item.annotation_id));
+        if (!row) continue;
+        actions.push(row);
+      }
+    }
+    return c.json({
+      dataset: { id: dataset.id, name: dataset.name, task: dataset.task },
+      images,
+      annotations,
+      actions,
+      stats: { images: images.length, annotations: annotations.length, actions: actions.length },
+    });
+  });
+
+  v1.get("/datasets/:id/live-items", (c) => {
+    if (!db.getDataset(c.req.param("id"))) throw new ApiError(404, "Датасет не найден");
+    const items = db.listDatasetLiveItems(c.req.param("id"));
+    return c.json({ items, total: items.length });
+  });
+
   v1.post("/sources/:id/markers", jsonBody(MarkerCreateSchema), (c) => {
     const id = Number(c.req.param("id"));
     if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
@@ -1001,16 +1173,29 @@ export function createV1(ctx: ApiContext): Hono {
   v1.post("/sources/:id/captures", jsonBody(CaptureCreateSchema), async (c) => {
     const id = Number(c.req.param("id"));
     if (!getSource(db, id)) throw new ApiError(404, `Источник ${id} не найден`);
-    const seconds = c.req.valid("json").seconds ?? 20;
-    const now = Date.now();
-    const frames = live.bridge(id).ring.range(now - seconds * 1000, now);
+    const body = c.req.valid("json");
+    const ring = live.bridge(id).ring;
+    const frames: RingFrame[] = [];
+    if (body.from_fid !== undefined && body.to_fid !== undefined) {
+      if (body.to_fid - body.from_fid > 5000) throw new ApiError(422, "Слишком длинный диапазон fid");
+      for (let fid = body.from_fid; fid <= body.to_fid; fid += 1) {
+        const frame = ring.get(fid);
+        if (frame) frames.push(frame);
+      }
+    } else {
+      const to = body.to_ms ?? Date.now();
+      const from = body.from_ms ?? to - (body.seconds ?? 20) * 1000;
+      ring.pin(from, 10 * 60 * 1000);
+      frames.push(...ring.range(from, to));
+    }
     if (frames.length < 2) throw new ApiError(422, "В буфере слишком мало кадров — подождите поток");
     const captureId = newId("cap_");
     const key = `live/captures/${captureId}.mp4`;
     const metaKey = `live/captures/${captureId}.meta.json`;
     const target = blob.path(key);
     mkdirSync(dirname(target), { recursive: true });
-    const fps = Math.max(1, Math.min(30, Math.round(frames.length / Math.max(1, seconds))));
+    const durationMs = Math.max(1, frames[frames.length - 1].wall_ms - frames[0].wall_ms);
+    const fps = Math.max(1, Math.min(30, Math.round(frames.length / (durationMs / 1000))));
     await encodeJpegFrames(
       frames.map((frame) => frame.jpeg),
       target,
@@ -1025,6 +1210,7 @@ export function createV1(ctx: ApiContext): Hono {
       frames: frames.length,
       t0_ms: frames[0].wall_ms,
       t1_ms: frames[frames.length - 1].wall_ms,
+      requested: body,
     };
     blob.putBytes(
       metaKey,
@@ -1037,24 +1223,26 @@ export function createV1(ctx: ApiContext): Hono {
         }),
       ),
     );
-    return c.json(
-      db.insertCapture({
-        id: captureId,
-        camera_id: id,
-        kind: "range",
-        t0_ms: frames[0].wall_ms,
-        t1_ms: frames[frames.length - 1].wall_ms,
-        fps,
-        frame_count: frames.length,
-        mp4_key: key,
-        meta_key: metaKey,
-        bytes: statSync(target).size,
-        sha256,
-        manifest_json: JSON.stringify(manifest),
-        status: "ready",
-      }),
-      201,
-    );
+    const capture = db.insertCapture({
+      id: captureId,
+      camera_id: id,
+      kind: "range",
+      t0_ms: frames[0].wall_ms,
+      t1_ms: frames[frames.length - 1].wall_ms,
+      fps,
+      frame_count: frames.length,
+      mp4_key: key,
+      meta_key: metaKey,
+      bytes: statSync(target).size,
+      sha256,
+      manifest_json: JSON.stringify(manifest),
+      status: "ready",
+    });
+    for (const annotationId of body.annotation_ids ?? []) {
+      db.run("UPDATE live_object_annotations SET capture_id=? WHERE id=?", captureId, annotationId);
+      db.run("UPDATE live_action_annotations SET capture_id=? WHERE id=?", captureId, annotationId);
+    }
+    return c.json(capture, 201);
   });
 
   v1.get("/captures", (c) => {

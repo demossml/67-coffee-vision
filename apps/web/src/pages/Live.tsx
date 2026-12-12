@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Badge, Button, Card, ErrorBox, Metric, PageHeader } from "@/components/ui";
+import LiveStage from "@/components/LiveStage";
 
 export default function Live() {
   const qc = useQueryClient();
@@ -156,23 +157,23 @@ export default function Live() {
             ))}
           </div>
 
-          <div className="relative bg-black rounded-xl overflow-hidden aspect-video shadow-sm border border-black/10">
-            <img
-              key={paused && effectiveFid ? api.bufferFrameUrl(selected, effectiveFid) : streamSrc}
-              src={paused && effectiveFid ? api.bufferFrameUrl(selected, effectiveFid) : streamSrc}
-              alt={`Поток камеры ${selected}`}
-              className="w-full h-full object-contain"
-            />
-            {(liveInfo.data?.buffer.frames ?? 0) === 0 ? (
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/60 px-4 text-center text-sm text-white/80">
-                <span className="font-medium">Нет кадров от камеры {selected}</span>
-                <span className="text-xs text-white/60">
-                  {sources.data?.find((source) => source.id === selected)?.status ?? "нет статуса"} ·
-                  проверьте поток go2rtc / Wi-Fi камеры
-                </span>
-              </div>
-            ) : null}
-          </div>
+          <LiveStage
+            sourceId={selected}
+            streamSrc={streamSrc}
+            bufferSrc={effectiveFid ? api.bufferFrameUrl(selected, effectiveFid) : streamSrc}
+            paused={paused}
+            fid={effectiveFid}
+            onPause={() => {
+              if (paused) {
+                setPaused(false);
+                setFid(null);
+              } else if (latestFid) {
+                setPaused(true);
+                setFid(latestFid);
+              }
+            }}
+            noFrames={(liveInfo.data?.buffer.frames ?? 0) === 0}
+          />
 
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <Button
