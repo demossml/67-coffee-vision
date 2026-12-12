@@ -41,6 +41,7 @@ export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid,
   const drag = useRef<{ x: number; y: number; panX: number; panY: number; moved: boolean } | null>(null);
   const draftStart = useRef<{ x: number; y: number } | null>(null);
   const longPress = useRef<number | null>(null);
+  const pinch = useRef<{ distance: number; zoom: number } | null>(null);
   const [natural, setNatural] = useState({ w: 1280, h: 720 });
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -334,6 +335,21 @@ export default function LiveStage({ sourceId, streamSrc, bufferSrc, paused, fid,
         onWheel={(e) => {
           e.preventDefault();
           zoomBy(e.deltaY < 0 ? 1.1 : 0.9);
+        }}
+        onTouchStart={(e) => {
+          if (e.touches.length !== 2) return;
+          const [a, b] = [e.touches[0], e.touches[1]];
+          pinch.current = { distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), zoom };
+        }}
+        onTouchMove={(e) => {
+          if (e.touches.length !== 2 || !pinch.current) return;
+          e.preventDefault();
+          const [a, b] = [e.touches[0], e.touches[1]];
+          const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+          setZoom(Math.max(1, Math.min(6, pinch.current.zoom * (distance / Math.max(1, pinch.current.distance)))));
+        }}
+        onTouchEnd={() => {
+          pinch.current = null;
         }}
       >
         <div

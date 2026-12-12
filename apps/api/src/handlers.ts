@@ -1,7 +1,7 @@
 /** Обработчики заданий: офлайн-анализ поз и baseline-обучение (Python tools). */
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 
 import type { BlobStore } from "./blob.js";
 import type { Config } from "./config.js";
@@ -262,6 +262,80 @@ export function makeHandlers(
     return { transcript, dialogue, segments: data.segments?.length ?? 0 };
   };
 
+  const materializeAction: JobHandler = async (payload) => {
+    const action = db.getLiveAction(String(payload.action_id ?? ""));
+    if (!action) throw new Error("Live-действие не найдено");
+    const dataset = db.getDataset(String(payload.dataset_id ?? ""));
+    if (!dataset) throw new Error("Датасет не найден");
+    const capture = db.getCapture(String(payload.capture_id ?? action.materialized_capture_id ?? ""));
+    if (!capture || !capture.mp4_key) throw new Error("Capture действия не найден");
+    try {
+      const videoId = String(action.materialized_video_id ?? newId("vid_live_"));
+      const existing = db.getVideo(videoId);
+      if (!existing) {
+        const durationMs = Number(capture.t1_ms ?? 0) - Number(capture.t0_ms ?? 0);
+        db.insertVideo({
+          id: videoId,
+          source_id: action.camera_id,
+          camera_id: action.camera_id,
+          filename: `live_action_${action.id}.mp4`,
+          path_key: capture.mp4_key,
+          duration_ms: Math.max(1, durationMs),
+          width: capture.width ?? config.settings.processWidth,
+          height: capture.height ?? config.settings.processHeight,
+          fps: capture.fps ?? 10,
+          imported_at: nowIso(),
+          status: "imported",
+        });
+        db.run("UPDATE videos SET synthetic=1 WHERE id=?", videoId);
+      }
+      const posesKey = `poses/${videoId}.jsonl`;
+      const posesPath = blob.path(posesKey);
+      mkdirSync(dirname(posesPath), { recursive: true });
+      await runPythonJson("analyze_video.py", [
+        "--input",
+        blob.path(String(capture.mp4_key)),
+        "--output",
+        posesPath,
+        "--fps",
+        String(config.settings.analysisFps),
+        "--width",
+        String(config.settings.processWidth),
+        "--height",
+        String(config.settings.processHeight),
+      ]);
+      db.updateVideo(videoId, { status: "analyzed", error: null });
+      const annotationId = String(action.annotation_id ?? `ann_live_${action.id}`);
+      if (!db.getAnnotation(annotationId)) {
+        db.insertAnnotation({
+          id: annotationId,
+          video_id: videoId,
+          camera_id: action.camera_id,
+          class_id: action.action_class_id,
+          start_ms: 0,
+          end_ms: Math.max(1, Number(capture.t1_ms ?? 0) - Number(capture.t0_ms ?? 0)),
+          source: "live",
+          confidence: 1,
+          annotator: "live",
+          status: "confirmed",
+        });
+      }
+      db.addDatasetItem(String(dataset.id), annotationId, String(payload.split ?? "train"));
+      db.updateLiveAction(String(action.id), {
+        materialized_video_id: videoId,
+        materialized_capture_id: String(capture.id),
+        materialize_status: "done",
+      });
+      return { annotation_id: annotationId, video_id: videoId, pose_key: posesKey };
+    } catch (error) {
+      db.updateLiveAction(String(action.id), {
+        materialize_status: "error",
+        note: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+  };
+
   const render: JobHandler = async (payload) => {
     const renderId = String(payload.render_id ?? "");
     const row = db.getRender(renderId);
@@ -337,7 +411,7 @@ export function makeHandlers(
     }
   };
 
-  return { analyze_video: analyze, train_baseline: train, transcribe_audio: transcribe, render_timeline: render };
+  return { analyze_video: analyze, train_baseline: train, transcribe_audio: transcribe, render_timeline: render, materialize_live_action: materializeAction };
 }
 
 export const repoRoot = REPO_ROOT;

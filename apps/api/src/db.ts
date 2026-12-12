@@ -600,8 +600,8 @@ export class Db {
       `INSERT INTO live_object_annotations
        (id, site_id, camera_id, fid, wall_ms, ts_ms, bbox_json, class_id, catalog_id,
         track_id, note, source, status, version, supersedes_id, frame_key, capture_id,
-        created_by, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        width, height, created_by, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       id,
       row.site_id ?? "main",
       row.camera_id,
@@ -619,6 +619,8 @@ export class Db {
       row.supersedes_id ?? null,
       row.frame_key ?? null,
       row.capture_id ?? null,
+      row.width ?? null,
+      row.height ?? null,
       row.created_by ?? null,
       nowIso(),
     );
@@ -707,7 +709,17 @@ export class Db {
   }
 
   updateLiveAction(id: string, fields: Row): Row | undefined {
-    const allowed = ["action_class_id", "track_id", "object_annotation_id", "note", "status", "capture_id"];
+    const allowed = [
+      "action_class_id",
+      "track_id",
+      "object_annotation_id",
+      "note",
+      "status",
+      "capture_id",
+      "materialized_video_id",
+      "materialized_capture_id",
+      "materialize_status",
+    ];
     const keys = Object.keys(fields).filter((key) => allowed.includes(key));
     if (keys.length === 0) return this.getLiveAction(id);
     this.run(

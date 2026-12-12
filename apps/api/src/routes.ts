@@ -56,6 +56,7 @@ import { classCoverage, splitByVideo } from "./datasets.js";
 import { expiredRows } from "./retention.js";
 import { mjpegResponse } from "./mjpeg.js";
 import type { RingFrame } from "./ringbuffer.js";
+import { createCaptureFromFrames } from "./live_capture.js";
 import { MirageService } from "./mirage.js";
 import { suggestMatch } from "./reconcile.js";
 import { summarizeReconciliation } from "./reports.js";
@@ -1002,6 +1003,7 @@ export function createV1(ctx: ApiContext): Hono {
     const annotationId = newId("loa_");
     const frameKey = `live/frames/${annotationId}.jpg`;
     blob.putBytes(frameKey, frame.jpeg);
+    const frameMeta = (frame.meta ?? {}) as { w?: number; h?: number };
     const created = db.insertLiveObject({
       id: annotationId,
       camera_id: id,
@@ -1016,6 +1018,8 @@ export function createV1(ctx: ApiContext): Hono {
       source: body.source ?? "human",
       status: body.status ?? "confirmed",
       frame_key: frameKey,
+      width: frameMeta.w ?? config.settings.processWidth,
+      height: frameMeta.h ?? config.settings.processHeight,
     });
     return c.json({ ...created, bbox: JSON.parse(String(created.bbox_json)) }, 201);
   });
@@ -1076,24 +1080,63 @@ export function createV1(ctx: ApiContext): Hono {
     return c.json(row);
   });
 
-  v1.post("/live-annotations/:kind/:id/to-dataset", jsonBody(LiveToDatasetSchema), (c) => {
+  v1.post("/live-annotations/:kind/:id/to-dataset", jsonBody(LiveToDatasetSchema), async (c) => {
     const kind = c.req.param("kind");
     if (kind !== "object" && kind !== "action") throw new ApiError(400, "kind: object|action");
     const body = c.req.valid("json");
     const dataset = db.getDataset(body.dataset_id);
     if (!dataset) throw new ApiError(404, "Датасет не найден");
-    const row = kind === "object"
-      ? db.getLiveObject(c.req.param("id"))
-      : db.getLiveAction(c.req.param("id"));
-    if (!row) throw new ApiError(404, "Live-аннотация не найдена");
-    const item = db.insertDatasetLiveItem({
+    if (kind === "object") {
+      const row = db.getLiveObject(c.req.param("id"));
+      if (!row) throw new ApiError(404, "Live-аннотация не найдена");
+      const item = db.insertDatasetLiveItem({
+        dataset_id: body.dataset_id,
+        kind,
+        annotation_id: row.id,
+        split: body.split ?? "train",
+        frame_key: row.frame_key ?? null,
+      });
+      return c.json({ ok: true, item }, 201);
+    }
+
+    const action = db.getLiveAction(c.req.param("id"));
+    if (!action) throw new ApiError(404, "Live-действие не найдено");
+    if (action.start_fid == null || action.end_fid == null) {
+      throw new ApiError(422, "Для action-dataset нужны start_fid/end_fid");
+    }
+    let capture = action.materialized_capture_id
+      ? db.getCapture(String(action.materialized_capture_id))
+      : undefined;
+    if (!capture) {
+      const ring = live.bridge(Number(action.camera_id)).ring;
+      const frames: RingFrame[] = [];
+      for (let fid = Number(action.start_fid); fid <= Number(action.end_fid); fid += 1) {
+        const frame = ring.get(fid);
+        if (frame) frames.push(frame);
+      }
+      if (frames.length < 2) throw new ApiError(410, "Кадры действия уже вытеснены; сохраните клип раньше");
+      ring.pin(frames[0].wall_ms, 10 * 60 * 1000);
+      capture = await createCaptureFromFrames(
+        db,
+        blob,
+        Number(action.camera_id),
+        frames,
+        { action_id: action.id },
+        [String(action.id)],
+      );
+      db.updateLiveAction(String(action.id), {
+        materialized_capture_id: String(capture.id),
+        capture_id: String(capture.id),
+        materialize_status: "running",
+      });
+    }
+    const job = jobs.enqueue("materialize_live_action", {
+      action_id: action.id,
       dataset_id: body.dataset_id,
-      kind,
-      annotation_id: row.id,
       split: body.split ?? "train",
-      frame_key: row.frame_key ?? null,
+      capture_id: capture.id,
     });
-    return c.json({ ok: true, item }, 201);
+    return c.json({ ok: true, job, action_id: action.id, capture_id: capture.id }, 202);
   });
 
   v1.get("/datasets/:id/live-export", (c) => {
@@ -1113,8 +1156,8 @@ export function createV1(ctx: ApiContext): Hono {
           fid: row.fid,
           wall_ms: row.wall_ms,
           frame_key: row.frame_key,
-          width: config.settings.processWidth,
-          height: config.settings.processHeight,
+          width: row.width ?? config.settings.processWidth,
+          height: row.height ?? config.settings.processHeight,
         });
         annotations.push({
           id: row.id,
@@ -1182,6 +1225,7 @@ export function createV1(ctx: ApiContext): Hono {
         const frame = ring.get(fid);
         if (frame) frames.push(frame);
       }
+      if (frames.length > 0) ring.pin(frames[0].wall_ms, 10 * 60 * 1000);
     } else {
       const to = body.to_ms ?? Date.now();
       const from = body.from_ms ?? to - (body.seconds ?? 20) * 1000;
